@@ -1,14 +1,19 @@
-﻿{
-  "name": "KiranaLint",
-  "version": "v0.1.0",
-  "versions": ["v0.1.0", "latest"],
-  "description": "Fast KEP-001 & KEP-002 Static Analyzer and Linter for KiranaLang.",
-  "repoUrl": "https://github.com/rvanveshana/kiranalint",
-  "baseUrl": "https://rvanveshana.github.io/kiranalint",
-  "docsDir": "docs",
-  "sources": ["src"],
-  "outDir": "site",
-  "accent": "#06b6d4",
-  "customCssPath": "",
-  "customFooterHtml": "KiranaLint · Built with KiranaDoc"
+{
+    "name":  "KiranaLint",
+    "version":  "v0.1",
+    "versions":  [
+                     "latest",
+                     "v0.1"
+                 ],
+    "versionGranularity":  "minor",
+    "description":  "Fast configurable static analyzer \u0026 KEP-001/KEP-002 style linter for KiranaLang.",
+    "repoUrl":  "https://github.com/rvanveshana/kiranalint",
+    "baseUrl":  "https://rvanveshana.github.io/kiranalint",
+    "docsDir":  "docs",
+    "sources":  [
+                    "src"
+                ],
+    "outDir":  "site",
+    "accent":  "#ec4899",
+    "customFooterHtml":  "Built with KiranaDoc \u0026middot; Author: Ravikirana Byadarahalli \u0026middot; Sponsored by \u003ca href=\"https://rvanveshana.com\" target=\"_blank\" rel=\"noopener\"\u003eRV Anveshana\u003c/a\u003e"
 }

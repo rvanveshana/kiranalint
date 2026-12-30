@@ -1,5 +1,9 @@
 # KiranaLint
 
+[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-14b8a6.svg)](https://rvanveshana.github.io/kiranalint/) [![Sponsor: RV Anveshana](https://img.shields.io/badge/sponsor-RV%20Anveshana-8b5cf6.svg)](https://rvanveshana.com)
+
+**Author:** Ravikirana Byadarahalli · **Sponsor:** [RV Anveshana](https://rvanveshana.com) · **[Documentation & API Reference](https://rvanveshana.github.io/kiranalint/)**
+
 Fast, configurable static analyzer and KEP-001 / KEP-002 style & docstring linter for **KiranaLang** (inspired by Ruff & Pylint). Compiles to a standalone native binary (`kiranalint.exe`).
 
 ## Rules Enforced
@@ -29,3 +33,12 @@ kirana build -o dist/kiranalint.exe
 # Run with JSON output for VS Code / CI
 ./dist/kiranalint.exe src/ --json --strict --kdoc
 ```
+
+---
+
+## Documentation, Author & Sponsor
+
+- **Documentation & API Reference**: [https://rvanveshana.github.io/kiranalint/](https://rvanveshana.github.io/kiranalint/)
+- **Author**: Ravikirana Byadarahalli
+- **Sponsored by**: **[RV Anveshana](https://rvanveshana.com)** ([https://rvanveshana.com](https://rvanveshana.com))
+- **License**: MIT
