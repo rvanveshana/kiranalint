@@ -1,0 +1,78 @@
+# kirana: language=en
+## kiranalint.engine — Recursive File Discovery & Lint Execution Engine.
+
+from kirana.path import exists, is_dir, list_dir, path_join, read_text
+from rules_correctness import check_correctness
+from rules_style import check_style_and_kdoc
+
+def _ew(s: str, suf: str) -> bool:
+    return s.length() >= suf.length() and s[s.length() - suf.length() : s.length()] == suf
+
+def _is_ignored(name: str, ignore_paths: list) -> bool:
+    for ig in ignore_paths:
+        if name == ig:
+            return true
+    return false
+
+def _collect_krn_files(root: str, ignore_paths: list, out: list):
+    if not exists(root):
+        return none
+    if not is_dir(root):
+        if _ew(root, ".krn"):
+            out.append(root)
+        return none
+    entries = []
+    try:
+        entries = list_dir(root)
+    except:
+        return none
+    for name in entries:
+        if _is_ignored(name, ignore_paths):
+            continue
+        full = path_join(root, name)
+        if is_dir(full):
+            _collect_krn_files(full, ignore_paths, out)
+        elif _ew(name, ".krn"):
+            out.append(full)
+    return none
+
+## Lints a single Kirana source string and returns all findings.
+## @param path: Display file path.
+## @param source: Full UTF-8 source text.
+## @param cfg: Linter configuration dictionary.
+## @returns List of diagnostic finding dictionaries.
+def lint_source(path: str, source: str, cfg: dict) -> list:
+    clean = source.replace("\r\n", "\n")
+    lines = clean.split("\n")
+    res = check_correctness(path, lines, cfg)
+    for d in check_style_and_kdoc(path, lines, cfg):
+        res.append(d)
+    return res
+
+## Lints a file or directory recursively and returns a summary report dictionary.
+## @param target: File or directory path to lint.
+## @param cfg: Linter configuration dictionary.
+## @returns Summary dictionary with `files`, `findings`, `errors`, `warnings`, and `infos`.
+def lint_path(target: str, cfg: dict) -> dict:
+    files = []
+    _collect_krn_files(target, cfg["ignorePaths"], files)
+    findings = []
+    errs = 0
+    warns = 0
+    infos = 0
+    for f in files:
+        try:
+            src = read_text(f)
+            diags = lint_source(f, src, cfg)
+            for d in diags:
+                findings.append(d)
+                if d["severity"] == "error":
+                    errs = errs + 1
+                elif d["severity"] == "warning":
+                    warns = warns + 1
+                else:
+                    infos = infos + 1
+        except err:
+            findings.append({"file": f, "line": 1, "col": 1, "code": "E000", "severity": "error", "msg": "Read failed: " + str(err), "hint": ""})
+            errs = errs + 1
+    return {"files": files.length(), "findings": findings, "errors": errs, "warnings": warns, "infos": infos}

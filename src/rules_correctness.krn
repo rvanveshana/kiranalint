@@ -1,0 +1,102 @@
+# kirana: language=en
+## kiranalint.rules_correctness — KEP-001 Static Correctness & Safety Rules (`E001..E005`).
+
+from kirana.regex import compile, search, find_all
+
+def _sw(s: str, p: str) -> bool:
+    return s.length() >= p.length() and s[0 : p.length()] == p
+
+def _diag(file: str, line: int, col: int, code: str, severity: str, msg: str, hint: str) -> dict:
+    return {"file": file, "line": line, "col": col, "code": code, "severity": severity, "msg": msg, "hint": hint}
+
+def _enabled(cfg: dict, code: str) -> bool:
+    dis = cfg["disabledRules"]
+    return not dis.contains(code)
+
+def _indent_len(ln: str) -> int:
+    i = 0
+    n = ln.length()
+    while i < n and ln[i : i + 1] == " ":
+        i = i + 1
+    return i
+
+## Runs KEP-001 correctness checks (`E001`–`E005`) against a single Kirana source file.
+## @param path: Source file path for diagnostic reporting.
+## @param lines: Pre-split lines of the source file.
+## @param cfg: Loaded linter configuration dictionary.
+## @returns List of diagnostic finding dictionaries.
+def check_correctness(path: str, lines: list, cfg: dict) -> list:
+    out = []
+    re_intrinsic = compile(r"\b(__kirana_[a-zA-Z0-9_]+)\s*\(")
+    re_builtin_shadow = compile(r"^\s*(int|str|float|bool|list|dict|set|len|type|range|print|input)\s*=([^=]|$)")
+    re_for_var = compile(r"^(\s*)for\s+([a-zA-Z_]\w*)\s+in\s+")
+    re_from_import = compile(r"^\s*from\s+[a-zA-Z0-9_.]+\s+import\s+(.+)$")
+
+    full_body = "\n".join(lines)
+    active_loop_var = ""
+    active_loop_indent = -1
+
+    i = 0
+    n = lines.length()
+    while i < n:
+        ln = lines[i]
+        lno = i + 1
+        trim = ln.strip()
+        ind = _indent_len(ln)
+
+        if trim != "" and not _sw(trim, "#") and active_loop_indent >= 0 and ind <= active_loop_indent:
+            active_loop_var = ""
+            active_loop_indent = -1
+
+        if trim == "" or _sw(trim, "#"):
+            i = i + 1
+            continue
+
+        # E001: Raw internal __kirana_* intrinsic in user code
+        if _enabled(cfg, "E001") and path.find("lib\\kirana") < 0 and path.find("lib/kirana") < 0:
+            m1 = re_intrinsic.search(ln, 0)
+            if m1 != none:
+                out.append(_diag(path, lno, m1.start(1) + 1, "E001", "warning", "Avoid raw internal intrinsic '" + m1.group(1) + "'", "Import the public stdlib wrapper from kirana.path, kirana.files, or kirana.ffi instead."))
+
+        # E002: Silent bare `except: pass`
+        if _enabled(cfg, "E002") and (trim == "except:" or _sw(trim, "except ")) and i + 1 < n:
+            nxt = lines[i + 1].strip()
+            if nxt == "pass":
+                out.append(_diag(path, lno, ind + 1, "E002", "warning", "Silent 'except: pass' hides runtime failures", "Log, report via toast/error handler, or handle the specific error cleanly."))
+
+        # E003: Shadowing built-in names
+        if _enabled(cfg, "E003"):
+            m3 = re_builtin_shadow.match(ln, 0)
+            if m3 != none:
+                out.append(_diag(path, lno, m3.start(1) + 1, "E003", "error", "Variable '" + m3.group(1) + "' shadows a built-in function or type", "Rename the variable to avoid breaking built-in calls in this scope."))
+
+        # E004: Loop-variable lambda capture trap
+        m_for = re_for_var.match(ln, 0)
+        if m_for != none:
+            active_loop_indent = m_for.group(1).length()
+            active_loop_var = m_for.group(2)
+        elif _enabled(cfg, "E004") and active_loop_var != "" and ln.find("lambda") >= 0:
+            lam_pos = ln.find("lambda")
+            lam_body = ln[lam_pos : ln.length()]
+            if search(r"\b" + active_loop_var + r"\b", lam_body) != none:
+                out.append(_diag(path, lno, lam_pos + 1, "E004", "error", "Lambda inside loop captures loop variable '" + active_loop_var + "' by reference", "Extract a factory helper function (e.g. _make_btn(app, " + active_loop_var + ")) to bind by value."))
+
+        # E005: Unused imported symbols
+        if _enabled(cfg, "E005"):
+            m_imp = re_from_import.match(ln, 0)
+            if m_imp != none:
+                raw_names = m_imp.group(1).replace("(", "").replace(")", "")
+                parts = raw_names.split(",")
+                for raw_p in parts:
+                    item = raw_p.strip()
+                    if item == "" or item == "*":
+                        continue
+                    as_idx = item.find(" as ")
+                    sym = item[as_idx + 4 : item.length()].strip() if as_idx >= 0 else item
+                    if sym != "" and not _sw(sym, "_"):
+                        hits = find_all(r"\b" + sym + r"\b", full_body)
+                        if hits.length() <= 1:
+                            out.append(_diag(path, lno, 1, "E005", "warning", "Unused import '" + sym + "'", "Remove unused imports to keep modules fast and clean."))
+
+        i = i + 1
+    return out

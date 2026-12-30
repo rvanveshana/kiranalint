@@ -1,0 +1,54 @@
+# kirana: language=en
+## kiranalint.config — Configuration loader for `kiranalint.json`.
+
+from kirana.path import exists, path_join, read_text
+from kirana.json import decode as json_decode
+
+## Returns the default KEP-001 / KEP-002 linter configuration dictionary.
+## @returns Config dictionary with line limits, ignored paths, and disabled rule sets.
+def default_config() -> dict:
+    return {
+        "maxLineLength": 140,
+        "maxFileLines": 450,
+        "requireKdoc": false,
+        "disabledRules": {},
+        "ignorePaths": [".git", ".kirana", "dist", "zig-out", ".zig-cache", "node_modules"]
+    }
+
+## Loads `kiranalint.json` from `config_path` (or project root) merged onto defaults.
+## @param config_path: Explicit path to a JSON config file, or `""` for auto-discovery.
+## @param target_root: Directory being linted.
+## @returns Effective configuration dictionary.
+def load_config(config_path: str, target_root: str) -> dict:
+    cfg = default_config()
+    chosen = config_path
+    if chosen == "":
+        cand = path_join(target_root, "kiranalint.json")
+        if exists(cand):
+            chosen = cand
+        elif exists("kiranalint.json"):
+            chosen = "kiranalint.json"
+    if chosen == "" or not exists(chosen):
+        return cfg
+    try:
+        raw = read_text(chosen)
+        brace = raw.find("{")
+        if brace > 0:
+            raw = raw[brace : raw.length()]
+        data = json_decode(raw)
+        if data.contains("maxLineLength"):
+            cfg["maxLineLength"] = int(data["maxLineLength"])
+        if data.contains("maxFileLines"):
+            cfg["maxFileLines"] = int(data["maxFileLines"])
+        if data.contains("requireKdoc"):
+            cfg["requireKdoc"] = data["requireKdoc"]
+        if data.contains("disabledRules"):
+            dis = {}
+            for r in data["disabledRules"]:
+                dis[str(r)] = true
+            cfg["disabledRules"] = dis
+        if data.contains("ignorePaths"):
+            cfg["ignorePaths"] = data["ignorePaths"]
+    except err:
+        print("KiranaLint config warning: " + str(err))
+    return cfg

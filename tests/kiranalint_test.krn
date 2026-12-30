@@ -1,0 +1,40 @@
+# kirana: language=en
+# tests/kiranalint_test.krn — Unit tests for KiranaLint KEP-001 & KEP-002 rules.
+
+from kirana.testing import TestSuite, assert_eq, assert_true
+from config import default_config
+from engine import lint_source
+
+def _has_code(diags: list, code: str) -> bool:
+    for d in diags:
+        if d["code"] == code:
+            return true
+    return false
+
+def _t_detects_loop_closure_and_shadowing():
+    src = "# kirana: language=en\nint = 5\nfor col in [2, 3, 4]:\n    btn.on_click(lambda: set_cols(col))\n"
+    diags = lint_source("sample.krn", src, default_config())
+    assert_true(_has_code(diags, "E003"))
+    assert_true(_has_code(diags, "E004"))
+
+def _t_detects_kdoc_param_mismatch_and_unused_import():
+    src = "# kirana: language=en\nfrom kirana.math import sqrt, sin\n## Computes root.\n## @param wrong_name: Bad param doc.\ndef compute(x: float) -> float:\n    return sqrt(x)\n"
+    diags = lint_source("math_util.krn", src, default_config())
+    assert_true(_has_code(diags, "E005"))
+    assert_true(_has_code(diags, "D002"))
+
+def _t_clean_kep_compliant_file_has_zero_findings():
+    cfg = default_config()
+    cfg["requireKdoc"] = true
+    src = "# kirana: language=en\n## Adds two integers cleanly.\n## @param a: First operand.\n## @param b: Second operand.\n## @returns Sum of a and b.\ndef add_nums(a: int, b: int) -> int:\n    return a + b\n"
+    diags = lint_source("clean.krn", src, cfg)
+    assert_eq(diags.length(), 0)
+
+def main():
+    s = TestSuite("kiranalint")
+    s.test("detects loop closure trap and builtin shadowing", _t_detects_loop_closure_and_shadowing)
+    s.test("detects KDoc param mismatch and unused import", _t_detects_kdoc_param_mismatch_and_unused_import)
+    s.test("clean KEP-001/002 file passes with 0 findings", _t_clean_kep_compliant_file_has_zero_findings)
+    s.finish()
+
+main()

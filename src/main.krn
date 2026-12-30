@@ -1,0 +1,58 @@
+# kirana: language=en
+## kiranalint.main — Standalone CLI Entrypoint for KiranaLint (`kiranalint.exe`).
+
+from kirana.sys import argv
+from kirana.json import encode as json_encode
+from config import load_config
+from engine import lint_path
+
+def _print_terminal_report(rep: dict):
+    for d in rep["findings"]:
+        sev = d["severity"].upper()
+        print(d["file"] + ":" + str(d["line"]) + ":" + str(d["col"]) + "  [" + d["code"] + " " + sev + "]  " + d["msg"])
+        if d["hint"] != "":
+            print("    hint: " + d["hint"])
+    print("")
+    print("KiranaLint: checked " + str(rep["files"]) + " file(s) | " + str(rep["errors"]) + " error(s), " + str(rep["warnings"]) + " warning(s), " + str(rep["infos"]) + " info(s)")
+
+## CLI entry point supporting `kiranalint [path] [--json] [--strict] [--kdoc] [--config file]`.
+def main():
+    args = argv()
+    target = "."
+    as_json = false
+    strict = false
+    req_kdoc = false
+    cfg_path = ""
+    i = 1
+    while i < args.length():
+        a = args[i]
+        if a == "--json":
+            as_json = true
+        elif a == "--strict":
+            strict = true
+        elif a == "--kdoc":
+            req_kdoc = true
+        elif a == "--config" and i + 1 < args.length():
+            i = i + 1
+            cfg_path = args[i]
+        elif a == "--help" or a == "-h":
+            print("Usage: kiranalint [path] [--json] [--strict] [--kdoc] [--config kiranalint.json]")
+            return none
+        elif a.length() == 0 or a[0 : 1] != "-":
+            target = a
+        i = i + 1
+
+    cfg = load_config(cfg_path, target)
+    if req_kdoc:
+        cfg["requireKdoc"] = true
+    rep = lint_path(target, cfg)
+
+    if as_json:
+        print(json_encode(rep))
+    else:
+        _print_terminal_report(rep)
+
+    if rep["errors"] > 0 or (strict and rep["warnings"] > 0):
+        raise "KiranaLint failed with " + str(rep["errors"]) + " error(s)"
+
+main()
