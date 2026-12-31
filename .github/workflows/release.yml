@@ -23,9 +23,11 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x86_64
+            zig_target: x86_64-linux
             ext: ""
           - os: windows-latest
             target: windows-x86_64
+            zig_target: x86_64-windows
             ext: ".exe"
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +66,7 @@ jobs:
           set -euo pipefail
           ./_kirana_bin/kirana${{ matrix.ext }} test
           mkdir -p dist
-          ./_kirana_bin/kirana${{ matrix.ext }} build src/main.krn -o "dist/kiranalint${{ matrix.ext }}"
+          ./_kirana_bin/kirana${{ matrix.ext }} build src/main.krn --target ${{ matrix.zig_target }} -o "dist/kiranalint${{ matrix.ext }}"
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             pwsh -NoProfile -Command "Compress-Archive -Path dist/kiranalint.exe,README.md -DestinationPath dist/kiranalint-${{ matrix.target }}.zip -Force"
           else
