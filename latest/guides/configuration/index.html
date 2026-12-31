@@ -2,14 +2,14 @@
 <a href="../../">Home</a>
 <h3>Documentation Guides</h3>
 <a class="active" href="../../guides/configuration/">Configuration</a>
-<a href="../../guides/rules/">Rules</a>
 <a href="../../guides/getting-started/">Getting Started</a>
+<a href="../../guides/rules/">Rules</a>
 <h3>API Reference</h3>
-<a href="../../api/rules-correctness/">rules_correctness</a>
-<a href="../../api/engine/">engine</a>
 <a href="../../api/main/">main</a>
 <a href="../../api/rules-style/">rules_style</a>
-<a href="../../api/config/">config</a></aside><main><h1>Configuration &amp; Architecture</h1>
+<a href="../../api/config/">config</a>
+<a href="../../api/engine/">engine</a>
+<a href="../../api/rules-correctness/">rules_correctness</a></aside><main><h1>Configuration &amp; Architecture</h1>
 <p>KiranaLint reads <code>kiranalint.json</code> from your project root (or via <code>--config &lt;path&gt;</code>), allowing teams to tune thresholds, toggle rules, and exclude generated folders without hardcoding CLI arguments.</p>
 <h2 id="kiranalint-json-schema"><code>kiranalint.json</code> Schema</h2>
 <div class="code-wrap"><span class="code-lang">json</span><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code class="language-json">{
@@ -78,7 +78,7 @@
   }
 ]</code></pre></div>
 <h2 id="architecture-performance">Architecture &amp; Performance</h2>
-<p>KiranaLint is written in <strong>100% KiranaLang</strong> using <code>kirana.regex</code> (a Thompson NFA / PikeVM linear-time regex engine) and <code>kirana.path</code>. Because every regex match executes in guaranteed <code>O(n)</code> time, pathological source files can never trigger catastrophic backtracking (ReDoS). Compiled with <code>kirana build</code>, the standalone binary starts in under 5 ms and checks hundreds of files per second.</p><div class="pager"><a class="pager-card" href="../../"><small>&larr; Previous</small><strong>Overview</strong></a><a class="pager-card right" href="../../guides/rules/"><small>Next &rarr;</small><strong>Rules</strong></a></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranalint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page"><h3>On This Page</h3>
+<p>KiranaLint is written in <strong>100% KiranaLang</strong> using <code>kirana.regex</code> (a Thompson NFA / PikeVM linear-time regex engine) and <code>kirana.path</code>. Because every regex match executes in guaranteed <code>O(n)</code> time, pathological source files can never trigger catastrophic backtracking (ReDoS). Compiled with <code>kirana build</code>, the standalone binary starts in under 5 ms and checks hundreds of files per second.</p><div class="pager"><a class="pager-card" href="../../"><small>&larr; Previous</small><strong>Overview</strong></a><a class="pager-card right" href="../../guides/getting-started/"><small>Next &rarr;</small><strong>Getting Started</strong></a></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranalint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page"><h3>On This Page</h3>
 <a class="toc-h2" href="#kiranalint-json-schema">kiranalint.json Schema</a>
 <a class="toc-h3" href="#configuration-fields">Configuration Fields</a>
 <a class="toc-h2" href="#json-output-contract-json">JSON Output Contract (--json)</a>
