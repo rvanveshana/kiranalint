@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>https://rvanveshana.github.io/kiranalint/latest/</loc><priority>1.0</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranalint/latest/guides/rules/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranalint/latest/guides/configuration/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranalint/latest/guides/getting-started/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranalint/latest/guides/rules/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranalint/latest/api/main/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranalint/latest/api/rules-style/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranalint/latest/api/config/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranalint/latest/api/engine/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranalint/latest/api/rules-correctness/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranalint/latest/api/config/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranalint/latest/api/rules-style/</loc><priority>0.8</priority></url>
 </urlset>
