@@ -1,12 +1,11 @@
 # kirana: language=en
-## kiranalint.engine — Recursive File Discovery & Lint Execution Engine.
+## kiranalint.engine — Recursive File Discovery & Deterministic Lint Execution Engine.
 
 from kirana.path import exists, is_dir, list_dir, path_join, read_text
+from diag import ends_with, make_diag, sort_strings, strip_bom
+from lang import lang_profile, mask_lines, parse_language_header
 from rules_correctness import check_correctness
-from rules_style import check_style_and_kdoc
-
-def _ew(s: str, suf: str) -> bool:
-    return s.length() >= suf.length() and s[s.length() - suf.length() : s.length()] == suf
+from rules_style import check_style_and_kdoc, create_style_matchers
 
 def _is_ignored(name: str, ignore_paths: list) -> bool:
     for ig in ignore_paths:
@@ -18,13 +17,13 @@ def _collect_krn_files(root: str, ignore_paths: list, out: list):
     if not exists(root):
         return none
     if not is_dir(root):
-        if _ew(root, ".krn"):
+        if ends_with(root, ".krn"):
             out.append(root)
         return none
     entries = []
     try:
-        entries = list_dir(root)
-    except:
+        entries = sort_strings(list_dir(root))
+    except err:
         return none
     for name in entries:
         if _is_ignored(name, ignore_paths):
@@ -32,7 +31,7 @@ def _collect_krn_files(root: str, ignore_paths: list, out: list):
         full = path_join(root, name)
         if is_dir(full):
             _collect_krn_files(full, ignore_paths, out)
-        elif _ew(name, ".krn"):
+        elif ends_with(name, ".krn"):
             out.append(full)
     return none
 
@@ -40,12 +39,18 @@ def _collect_krn_files(root: str, ignore_paths: list, out: list):
 ## @param path: Display file path.
 ## @param source: Full UTF-8 source text.
 ## @param cfg: Linter configuration dictionary.
+## @param matchers: Optional precompiled style matchers from `create_style_matchers()`.
 ## @returns List of diagnostic finding dictionaries.
-def lint_source(path: str, source: str, cfg: dict) -> list:
-    clean = source.replace("\r\n", "\n")
-    lines = clean.split("\n")
-    res = check_correctness(path, lines, cfg)
-    for d in check_style_and_kdoc(path, lines, cfg):
+def lint_source(path: str, source: str, cfg: dict, matchers = none) -> list:
+    clean = strip_bom(source).replace("\r\n", "\n").replace("\r", "\n")
+    if ends_with(clean, "\n"):
+        clean = clean[0 : clean.length() - 1]
+    lines = [] if clean == "" else clean.split("\n")
+    hdr = parse_language_header(lines)
+    profile = lang_profile(hdr)
+    masked = mask_lines(lines)
+    res = check_correctness(path, lines, cfg, masked, profile)
+    for d in check_style_and_kdoc(path, lines, cfg, masked, profile, hdr, matchers):
         res.append(d)
     return res
 
@@ -56,6 +61,7 @@ def lint_source(path: str, source: str, cfg: dict) -> list:
 def lint_path(target: str, cfg: dict) -> dict:
     files = []
     _collect_krn_files(target, cfg["ignorePaths"], files)
+    matchers = create_style_matchers()
     findings = []
     errs = 0
     warns = 0
@@ -63,7 +69,7 @@ def lint_path(target: str, cfg: dict) -> dict:
     for f in files:
         try:
             src = read_text(f)
-            diags = lint_source(f, src, cfg)
+            diags = lint_source(f, src, cfg, matchers)
             for d in diags:
                 findings.append(d)
                 if d["severity"] == "error":
@@ -73,6 +79,12 @@ def lint_path(target: str, cfg: dict) -> dict:
                 else:
                     infos = infos + 1
         except err:
-            findings.append({"file": f, "line": 1, "col": 1, "code": "E000", "severity": "error", "msg": "Read failed: " + str(err), "hint": ""})
+            findings.append(make_diag(f, 1, 1, "E000", "error", "Read failed: " + str(err), ""))
             errs = errs + 1
-    return {"files": files.length(), "findings": findings, "errors": errs, "warnings": warns, "infos": infos}
+    return {
+        "files": files.length(),
+        "findings": findings,
+        "errors": errs,
+        "warnings": warns,
+        "infos": infos
+    }

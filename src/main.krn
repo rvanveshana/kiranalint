@@ -1,58 +1,64 @@
 # kirana: language=en
-## kiranalint.main — Standalone CLI Entrypoint for KiranaLint (`kiranalint.exe`).
+## kiranalint.main — Standalone CLI Entrypoint for KiranaLint (`kiranalint`).
 
-from kirana.sys import argv
+from kirana.sys import argv, exit
 from kirana.json import encode as json_encode
+from cli import parse_cli_args, usage_text
 from config import load_config
 from engine import lint_path
 
 def _print_terminal_report(rep: dict):
     for d in rep["findings"]:
         sev = d["severity"].upper()
-        print(d["file"] + ":" + str(d["line"]) + ":" + str(d["col"]) + "  [" + d["code"] + " " + sev + "]  " + d["msg"])
+        loc = d["file"] + ":" + str(d["line"]) + ":" + str(d["col"])
+        print(loc + "  [" + d["code"] + " " + sev + "]  " + d["msg"])
         if d["hint"] != "":
             print("    hint: " + d["hint"])
     print("")
-    print("KiranaLint: checked " + str(rep["files"]) + " file(s) | " + str(rep["errors"]) + " error(s), " + str(rep["warnings"]) + " warning(s), " + str(rep["infos"]) + " info(s)")
+    summary = (
+        "KiranaLint: checked " + str(rep["files"]) + " file(s) | "
+        + str(rep["errors"]) + " error(s), "
+        + str(rep["warnings"]) + " warning(s), "
+        + str(rep["infos"]) + " info(s)"
+    )
+    print(summary)
 
-## CLI entry point supporting `kiranalint [path] [--json] [--strict] [--kdoc] [--config file]`.
+## CLI entry point for `kiranalint [path] [--json] [--strict] [--kdoc] [--config file] [--max-line-length N]`.
 def main():
-    args = argv()
-    target = "."
-    as_json = false
-    strict = false
-    req_kdoc = false
-    cfg_path = ""
-    i = 1
-    while i < args.length():
-        a = args[i]
-        if a == "--json":
-            as_json = true
-        elif a == "--strict":
-            strict = true
-        elif a == "--kdoc":
-            req_kdoc = true
-        elif a == "--config" and i + 1 < args.length():
-            i = i + 1
-            cfg_path = args[i]
-        elif a == "--help" or a == "-h":
-            print("Usage: kiranalint [path] [--json] [--strict] [--kdoc] [--config kiranalint.json]")
-            return none
-        elif a.length() == 0 or a[0 : 1] != "-":
-            target = a
-        i = i + 1
+    opts = parse_cli_args(argv())
+    if opts["error"] != "":
+        print("KiranaLint error: " + opts["error"])
+        print(usage_text())
+        exit(2)
+    if opts["show_help"]:
+        print(usage_text())
+        return none
 
-    cfg = load_config(cfg_path, target)
-    if req_kdoc:
+    cfg = load_config(opts["cfg_path"], opts["target"])
+    if opts["req_kdoc"]:
         cfg["requireKdoc"] = true
-    rep = lint_path(target, cfg)
+    if opts["max_line_length"] > 0:
+        cfg["maxLineLength"] = opts["max_line_length"]
+    strict = opts["strict"] or cfg["strict"]
 
-    if as_json:
+    if not opts["as_json"] and cfg["configWarning"] != "":
+        print(cfg["configWarning"])
+
+    rep = lint_path(opts["target"], cfg)
+
+    if opts["as_json"]:
         print(json_encode(rep))
     else:
         _print_terminal_report(rep)
 
-    if rep["errors"] > 0 or (strict and rep["warnings"] > 0):
-        raise "KiranaLint failed with " + str(rep["errors"]) + " error(s)"
+    failed = rep["errors"] > 0 or (strict and rep["warnings"] > 0)
+    if failed:
+        if not opts["as_json"] and rep["errors"] == 0 and strict:
+            print(
+                "KiranaLint failed (--strict): "
+                + str(rep["warnings"])
+                + " warning(s) treated as errors"
+            )
+        exit(1)
 
 main()

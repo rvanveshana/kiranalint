@@ -1,52 +1,190 @@
 # kirana: language=en
-## kiranalint.rules_style — KEP-001 Style Rules (`W001..W005`) & KEP-002 KDoc Validation (`D001..D002`).
+## kiranalint.rules_style — KEP-001 Style Rules (`W001`–`W005`) & KEP-002 KDoc Validation (`D001`–`D002`).
 
 from kirana.regex import compile
+from diag import is_ident_char, is_ident_start, is_latin_ident
+from diag import make_diag, rule_enabled, starts_with
+from lang import lang_profile, mask_lines, parse_language_header
 
-def _sw(s: str, p: str) -> bool:
-    return s.length() >= p.length() and s[0 : p.length()] == p
+## Precompiles reusable style regex matchers once per lint run.
+## @returns Dictionary containing precompiled `pascal` and `snake` regex patterns.
+def create_style_matchers() -> dict:
+    return {
+        "pascal": compile(r"^_?[A-Z][a-zA-Z0-9]*$"),
+        "snake": compile(r"^_?_?[a-z][a-z0-9_]*_?_?$")
+    }
 
-def _diag(file: str, line: int, col: int, code: str, severity: str, msg: str, hint: str) -> dict:
-    return {"file": file, "line": line, "col": col, "code": code, "severity": severity, "msg": msg, "hint": hint}
+def _paren_delta_rev(text: str) -> int:
+    delta = 0
+    for cp in text:
+        if cp == 41:
+            delta = delta + 1
+        elif cp == 40:
+            delta = delta - 1
+    return delta
 
-def _enabled(cfg: dict, code: str) -> bool:
-    dis = cfg["disabledRules"]
-    return not dis.contains(code)
-
-def _extract_kdoc_params(lines: list, decl_idx: int) -> list:
-    params = []
-    re_param = compile(r"^\s*##\s*@param\s+([a-zA-Z_]\w*)\s*:")
+def _kdoc_anchor_index(lines: list, decl_idx: int) -> int:
     j = decl_idx - 1
     while j >= 0:
         t = lines[j].strip()
-        if not _sw(t, "##"):
+        if starts_with(t, "@"):
+            j = j - 1
+            continue
+        if t.length() > 0 and t[t.length() - 1 : t.length()] == ")":
+            depth = _paren_delta_rev(t)
+            k = j - 1
+            while k >= 0 and depth > 0:
+                tk = lines[k].strip()
+                depth = depth + _paren_delta_rev(tk)
+                if depth <= 0 and starts_with(tk, "@"):
+                    j = k - 1
+                    break
+                k = k - 1
+            if k < 0 or depth > 0 or not starts_with(lines[k].strip(), "@"):
+                break
+            continue
+        break
+    return j
+
+def _has_kdoc_above(lines: list, decl_idx: int) -> bool:
+    j = _kdoc_anchor_index(lines, decl_idx)
+    if j < 0:
+        return false
+    return starts_with(lines[j].strip(), "##")
+
+def _parse_kdoc_param_line(line: str) -> str:
+    t = line.strip()
+    if not starts_with(t, "##"):
+        return ""
+    body = t[2 : t.length()].strip()
+    if not starts_with(body, "@param"):
+        return ""
+    if body.length() <= 6:
+        return ""
+    sep = body[6 : 7]
+    if sep != " " and sep != "\t":
+        return ""
+    rest = body[7 : body.length()].strip()
+    cps = []
+    for cp in rest:
+        cps.append(cp)
+    n = cps.length()
+    if n == 0 or not is_ident_start(cps[0]):
+        return ""
+    end = 1
+    while end < n and is_ident_char(cps[end]):
+        end = end + 1
+    k = end
+    while k < n and (cps[k] == 32 or cps[k] == 9):
+        k = k + 1
+    if k < n and cps[k] == 58:
+        return rest[0 : end]
+    return ""
+
+def _extract_kdoc_params(lines: list, decl_idx: int) -> list:
+    params = []
+    j = _kdoc_anchor_index(lines, decl_idx)
+    while j >= 0:
+        t = lines[j].strip()
+        if not starts_with(t, "##"):
             break
-        mp = re_param.match(lines[j], 0)
-        if mp != none:
-            params.append({"name": mp.group(1), "line": j + 1})
+        pname = _parse_kdoc_param_line(lines[j])
+        if pname != "":
+            params.append({"name": pname, "line": j + 1})
         j = j - 1
     return params
 
-def _has_kdoc_above(lines: list, decl_idx: int) -> bool:
-    if decl_idx <= 0:
-        return false
-    return _sw(lines[decl_idx - 1].strip(), "##")
+def _parse_decl_name(mln: str, kw: str) -> dict:
+    cps = []
+    for cp in mln:
+        cps.append(cp)
+    n = cps.length()
+    ws = 0
+    while ws < n and (cps[ws] == 32 or cps[ws] == 9):
+        ws = ws + 1
+    rest = mln[ws : n]
+    if not starts_with(rest, kw + " ") and not starts_with(rest, kw + "\t"):
+        return {"name": "", "col": 0, "after": 0}
+    pos = ws + kw.length()
+    while pos < n and (cps[pos] == 32 or cps[pos] == 9):
+        pos = pos + 1
+    if pos >= n or not is_ident_start(cps[pos]):
+        return {"name": "", "col": 0, "after": 0}
+    end = pos + 1
+    while end < n and is_ident_char(cps[end]):
+        end = end + 1
+    return {"name": mln[pos : end], "col": pos + 1, "after": end}
+
+def _collect_def_sig(masked: list, start_idx: int, after_name: int) -> dict:
+    mln = masked[start_idx]
+    n_lines = masked.length()
+    cps = []
+    for cp in mln:
+        cps.append(cp)
+    k = after_name
+    while k < cps.length() and (cps[k] == 32 or cps[k] == 9):
+        k = k + 1
+    if k >= cps.length() or cps[k] != 40:
+        return {"ok": false, "args": ""}
+    parts = []
+    depth = 1
+    cur_line = start_idx
+    pos = k + 1
+    while cur_line < n_lines and depth > 0:
+        line_str = masked[cur_line]
+        lcps = []
+        for cp in line_str:
+            lcps.append(cp)
+        ln_len = lcps.length()
+        seg_start = pos
+        idx = pos
+        while idx < ln_len and depth > 0:
+            c = lcps[idx]
+            if c == 40:
+                depth = depth + 1
+            elif c == 41:
+                depth = depth - 1
+                if depth == 0:
+                    parts.append(line_str[seg_start : idx])
+                    return {"ok": true, "args": " ".join(parts)}
+            idx = idx + 1
+        if idx > seg_start:
+            parts.append(line_str[seg_start : idx])
+        cur_line = cur_line + 1
+        pos = 0
+    return {"ok": true, "args": " ".join(parts)}
 
 def _parse_sig_params(sig_args: str) -> dict:
     out = {}
-    parts = sig_args.split(",")
-    for p in parts:
-        tok = p.strip()
+    depth = 0
+    seg_start = 0
+    idx = 0
+    n = sig_args.length()
+    parts = []
+    for cp in sig_args:
+        if cp == 40 or cp == 91 or cp == 123:
+            depth = depth + 1
+        elif cp == 41 or cp == 93 or cp == 125:
+            if depth > 0:
+                depth = depth - 1
+        elif cp == 44 and depth == 0:
+            parts.append(sig_args[seg_start : idx])
+            seg_start = idx + 1
+        idx = idx + 1
+    if seg_start <= n:
+        parts.append(sig_args[seg_start : n])
+    for raw_p in parts:
+        tok = raw_p.strip()
         if tok == "":
             continue
-        if _sw(tok, "*"):
-            tok = tok.replace("*", "")
+        while starts_with(tok, "*"):
+            tok = tok[1 : tok.length()].strip()
         colon = tok.find(":")
         if colon >= 0:
-            tok = tok[0:colon].strip()
+            tok = tok[0 : colon].strip()
         eq = tok.find("=")
         if eq >= 0:
-            tok = tok[0:eq].strip()
+            tok = tok[0 : eq].strip()
         if tok != "":
             out[tok] = true
     return out
@@ -55,67 +193,122 @@ def _parse_sig_params(sig_args: str) -> dict:
 ## @param path: Source file path.
 ## @param lines: Pre-split lines of the source file.
 ## @param cfg: Linter configuration dictionary.
+## @param masked: Optional pre-masked lines from `mask_lines(lines)`.
+## @param profile: Optional language profile dictionary from `lang_profile(...)`.
+## @param lang_header: Optional parsed language header string (`"en"`, `"kn"`, `"knu"`, or `""`).
+## @param matchers: Optional precompiled style regex matchers from `create_style_matchers()`.
 ## @returns List of diagnostic finding dictionaries.
-def check_style_and_kdoc(path: str, lines: list, cfg: dict) -> list:
+def check_style_and_kdoc(
+    path: str,
+    lines: list,
+    cfg: dict,
+    masked = none,
+    profile = none,
+    lang_header = none,
+    matchers = none
+) -> list:
     out = []
     n = lines.length()
     if n == 0:
         return out
 
-    # W001: Missing `# kirana: language=` header
-    if _enabled(cfg, "W001") and lines[0].find("kirana: language=") < 0:
-        out.append(_diag(path, 1, 1, "W001", "warning", "Missing '# kirana: language=en' directive on line 1", "Add '# kirana: language=en' (or kn/knu) as the first line per KEP-001."))
+    hdr = parse_language_header(lines) if lang_header == none else lang_header
+    prof = lang_profile(hdr) if profile == none else profile
+    mlines = mask_lines(lines) if masked == none else masked
+    re_set = create_style_matchers() if matchers == none else matchers
+    re_pascal = re_set["pascal"]
+    re_snake = re_set["snake"]
 
-    # W004: File length budget
+    if rule_enabled(cfg, "W001") and hdr == "":
+        out.append(make_diag(
+            path, 1, 1, "W001", "warning",
+            "Missing '# kirana: language=en' directive on line 1",
+            "Add '# kirana: language=en' (or kn/knu) as the first line per KEP-001."
+        ))
+
     max_lines = int(cfg["maxFileLines"])
-    if _enabled(cfg, "W004") and n > max_lines:
-        out.append(_diag(path, n, 1, "W004", "warning", "File has " + str(n) + " lines (KEP-001 limit: " + str(max_lines) + ")", "Split cohesive responsibilities into smaller modules."))
+    if rule_enabled(cfg, "W004") and n > max_lines:
+        out.append(make_diag(
+            path, n, 1, "W004", "warning",
+            "File has " + str(n) + " lines (KEP-001 limit: " + str(max_lines) + ")",
+            "Split cohesive responsibilities into smaller modules."
+        ))
 
-    re_class = compile(r"^class\s+([a-zA-Z_]\w*)")
-    re_def = compile(r"^(\s*)def\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)")
-    re_pascal = compile(r"^_?[A-Z][a-zA-Z0-9]*$")
-    re_snake = compile(r"^_?_?[a-z][a-z0-9_]*_?_?$")
+    kw_class = prof["kw_class"]
+    kw_def = prof["kw_def"]
     max_len = int(cfg["maxLineLength"])
     req_kdoc = cfg["requireKdoc"]
+    w002_on = rule_enabled(cfg, "W002")
+    w003_on = rule_enabled(cfg, "W003")
+    w005_on = rule_enabled(cfg, "W005")
+    d001_on = req_kdoc and rule_enabled(cfg, "D001")
+    d002_on = rule_enabled(cfg, "D002")
 
     i = 0
     while i < n:
         ln = lines[i]
+        mln = mlines[i]
         lno = i + 1
 
-        # W002: Tab indentation
-        if _enabled(cfg, "W002") and ln.find("\t") >= 0:
-            out.append(_diag(path, lno, ln.find("\t") + 1, "W002", "error", "Tab character found (KEP-001 requires 4-space indentation)", "Replace tabs with 4 spaces."))
+        if w002_on and mln.find("\t") >= 0:
+            out.append(make_diag(
+                path, lno, mln.find("\t") + 1, "W002", "error",
+                "Tab character found (KEP-001 requires 4-space indentation)",
+                "Replace tabs with 4 spaces."
+            ))
 
-        # W003: Max line length
-        if _enabled(cfg, "W003") and ln.length() > max_len:
-            out.append(_diag(path, lno, max_len + 1, "W003", "info", "Line length " + str(ln.length()) + " exceeds limit " + str(max_len), "Wrap long expressions or extract a helper variable."))
+        if w003_on and ln.length() > max_len:
+            out.append(make_diag(
+                path, lno, max_len + 1, "W003", "info",
+                "Line length " + str(ln.length()) + " exceeds limit " + str(max_len),
+                "Wrap long expressions or extract a helper variable."
+            ))
 
-        # W005 + D001: Class naming & KDoc
-        mc = re_class.match(ln, 0)
-        if mc != none:
-            cname = mc.group(1)
-            if _enabled(cfg, "W005") and re_pascal.match(cname, 0) == none:
-                out.append(_diag(path, lno, 7, "W005", "warning", "Class '" + cname + "' should use PascalCase", "Rename class to PascalCase per KEP-001."))
-            if req_kdoc and _enabled(cfg, "D001") and not _sw(cname, "_") and not _has_kdoc_above(lines, i):
-                out.append(_diag(path, lno, 1, "D001", "info", "Public class '" + cname + "' is missing a '##' KDoc comment", "Add a '##' summary directly above the class per KEP-002."))
+        cdecl = _parse_decl_name(mln, kw_class)
+        if cdecl["name"] != "":
+            cname = cdecl["name"]
+            if w005_on and is_latin_ident(cname) and re_pascal.match(cname, 0) == none:
+                out.append(make_diag(
+                    path, lno, cdecl["col"], "W005", "warning",
+                    "Class '" + cname + "' should use PascalCase",
+                    "Rename class to PascalCase per KEP-001."
+                ))
+            if d001_on and not starts_with(cname, "_") and not _has_kdoc_above(lines, i):
+                out.append(make_diag(
+                    path, lno, 1, "D001", "info",
+                    "Public class '" + cname + "' is missing a '##' KDoc comment",
+                    "Add a '##' summary directly above the class per KEP-002."
+                ))
 
-        # W005 + D001 + D002: Function/method naming & KDoc @param verification
-        md = re_def.match(ln, 0)
-        if md != none:
-            fname = md.group(2)
-            sig_args = md.group(3)
-            if _enabled(cfg, "W005") and not _sw(fname, "__") and re_snake.match(fname, 0) == none:
-                out.append(_diag(path, lno, md.start(2) + 1, "W005", "warning", "Function '" + fname + "' should use snake_case", "Rename function to snake_case per KEP-001."))
-            if req_kdoc and _enabled(cfg, "D001") and not _sw(fname, "_") and not _has_kdoc_above(lines, i):
-                out.append(_diag(path, lno, 1, "D001", "info", "Public function '" + fname + "' is missing a '##' KDoc comment", "Document parameters and return value using '##' per KEP-002."))
-            if _enabled(cfg, "D002"):
-                doc_params = _extract_kdoc_params(lines, i)
-                if doc_params.length() > 0:
-                    sig_set = _parse_sig_params(sig_args)
-                    for dp in doc_params:
-                        if not sig_set.contains(dp["name"]):
-                            out.append(_diag(path, dp["line"], 1, "D002", "error", "KDoc '@param " + dp["name"] + "' does not match any parameter of '" + fname + "'", "Update or remove the stale @param tag to match the function signature."))
+        fdecl = _parse_decl_name(mln, kw_def)
+        if fdecl["name"] != "":
+            fname = fdecl["name"]
+            sig = _collect_def_sig(mlines, i, fdecl["after"])
+            if sig["ok"]:
+                if w005_on and is_latin_ident(fname) and not starts_with(fname, "__"):
+                    if re_snake.match(fname, 0) == none:
+                        out.append(make_diag(
+                            path, lno, fdecl["col"], "W005", "warning",
+                            "Function '" + fname + "' should use snake_case",
+                            "Rename function to snake_case per KEP-001."
+                        ))
+                if d001_on and not starts_with(fname, "_") and not _has_kdoc_above(lines, i):
+                    out.append(make_diag(
+                        path, lno, 1, "D001", "info",
+                        "Public function '" + fname + "' is missing a '##' KDoc comment",
+                        "Document parameters and return value using '##' per KEP-002."
+                    ))
+                if d002_on:
+                    doc_params = _extract_kdoc_params(lines, i)
+                    if doc_params.length() > 0:
+                        sig_set = _parse_sig_params(sig["args"])
+                        for dp in doc_params:
+                            if not sig_set.contains(dp["name"]):
+                                out.append(make_diag(
+                                    path, dp["line"], 1, "D002", "error",
+                                    "KDoc '@param " + dp["name"] + "' does not match any parameter of '" + fname + "'",
+                                    "Update or remove the stale @param tag to match the function signature."
+                                ))
 
         i = i + 1
     return out

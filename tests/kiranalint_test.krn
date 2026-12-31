@@ -1,9 +1,11 @@
 # kirana: language=en
-# tests/kiranalint_test.krn — Unit tests for KiranaLint KEP-001 & KEP-002 rules.
+## tests.kiranalint_test — Comprehensive Unit Tests for KiranaLint (KEP-001 & KEP-002).
 
-from kirana.testing import TestSuite, assert_eq, assert_true
-from config import default_config
-from engine import lint_source
+from kirana.testing import TestSuite, assert_eq, assert_false, assert_true
+from kirana.json import decode as json_decode, encode as json_encode
+from cli import parse_cli_args
+from config import default_config, load_config
+from engine import lint_path, lint_source
 
 def _has_code(diags: list, code: str) -> bool:
     for d in diags:
@@ -11,30 +13,291 @@ def _has_code(diags: list, code: str) -> bool:
             return true
     return false
 
-def _t_detects_loop_closure_and_shadowing():
-    src = "# kirana: language=en\nint = 5\nfor col in [2, 3, 4]:\n    btn.on_click(lambda: set_cols(col))\n"
-    diags = lint_source("sample.krn", src, default_config())
-    assert_true(_has_code(diags, "E003"))
-    assert_true(_has_code(diags, "E004"))
+def _count_code(diags: list, code: str) -> int:
+    total = 0
+    for d in diags:
+        if d["code"] == code:
+            total = total + 1
+    return total
 
-def _t_detects_kdoc_param_mismatch_and_unused_import():
-    src = "# kirana: language=en\nfrom kirana.math import sqrt, sin\n## Computes root.\n## @param wrong_name: Bad param doc.\ndef compute(x: float) -> float:\n    return sqrt(x)\n"
-    diags = lint_source("math_util.krn", src, default_config())
-    assert_true(_has_code(diags, "E005"))
-    assert_true(_has_code(diags, "D002"))
-
-def _t_clean_kep_compliant_file_has_zero_findings():
+def _t_e001_intrinsics_and_exact_stdlib_exemption():
     cfg = default_config()
-    cfg["requireKdoc"] = true
-    src = "# kirana: language=en\n## Adds two integers cleanly.\n## @param a: First operand.\n## @param b: Second operand.\n## @returns Sum of a and b.\ndef add_nums(a: int, b: int) -> int:\n    return a + b\n"
-    diags = lint_source("clean.krn", src, cfg)
+    src = "# kirana: language=en\nx = __kirana_read_text(p) + __kirana_basename(p)\n"
+    diags = lint_source("app/io.krn", src, cfg)
+    assert_eq(_count_code(diags, "E001"), 2)
+
+    # Non-stdlib path containing substring must NOT be exempted
+    diags_sub = lint_source("my_lib/kirana_extra/io.krn", src, cfg)
+    assert_eq(_count_code(diags_sub, "E001"), 2)
+
+    # Exact lib/kirana/ stdlib paths MUST be exempted
+    assert_eq(_count_code(lint_source("lib/kirana/path.krn", src, cfg), "E001"), 0)
+    assert_eq(_count_code(lint_source("D:\\ravi\\lib\\kirana\\path.krn", src, cfg), "E001"), 0)
+
+def _t_e002_silent_except_and_handled_except():
+    cfg = default_config()
+    bad = "# kirana: language=en\ntry:\n    work()\nexcept:\n    # ignored\n    pass\n"
+    assert_true(_has_code(lint_source("a.krn", bad, cfg), "E002"))
+
+    good = "# kirana: language=en\ntry:\n    work()\nexcept err:\n    print(err)\n"
+    assert_false(_has_code(lint_source("a.krn", good, cfg), "E002"))
+
+def _t_e003_builtin_shadowing_and_comparisons():
+    cfg = default_config()
+    bad = "# kirana: language=en\nint = 5\nstr = 'hi'\n"
+    assert_eq(_count_code(lint_source("a.krn", bad, cfg), "E003"), 2)
+
+    good = "# kirana: language=en\nif int == str:\n    print('ok')\n"
+    assert_eq(_count_code(lint_source("a.krn", good, cfg), "E003"), 0)
+
+def _repeat(ch: str, count: int) -> str:
+    out = []
+    i = 0
+    while i < count:
+        out.append(ch)
+        i = i + 1
+    return "".join(out)
+
+def _t_e004_nested_loops_and_rebound_lambda_param():
+    cfg = default_config()
+    nested = (
+        "# kirana: language=en\n"
+        + "for r in rows:\n"
+        + "    for c in cols:\n"
+        + "        cbs.append(lambda: click(r, c))\n"
+        + "    cbs.append(lambda: row_only(r))\n"
+        + "    safe = items.map(lambda r: r * 2)\n"
+    )
+    diags = lint_source("ui.krn", nested, cfg)
+    # 2 captures (r, c) on line 4 + 1 capture (r) on line 5; line 6 rebinds r -> 0
+    assert_eq(_count_code(diags, "E004"), 3)
+
+def _t_e005_multiline_imports_aliases_and_fstrings():
+    cfg = default_config()
+    src = (
+        "# kirana: language=en\n"
+        + "from kirana.math import (\n"
+        + "    sqrt,\n"
+        + "    sin as sine,\n"
+        + "    cos,\n"
+        + "    tan as _unused_private,\n"
+        + ")\n"
+        + "from foo import foo\n"
+        + "def run(x: float) -> str:\n"
+        + "    v = sine(x)\n"
+        + "    return f'root={sqrt(v)}'\n"
+    )
+    diags = lint_source("m.krn", src, cfg)
+    # cos and foo are unused; sqrt (in f-string), sine (alias), _unused_private (skipped) are fine
+    assert_eq(_count_code(diags, "E005"), 2)
+
+def _t_strings_and_comments_are_masked():
+    cfg = default_config()
+    src = (
+        "# kirana: language=en\n"
+        + "# __kirana_read_text(p) int = 1\n"
+        + "s1 = \"__kirana_read_text(p)\"\n"
+        + "s2 = 'int = 5'\n"
+        + "s3 = \"a\tb\"\n"
+        + "for x in [1, 2]:\n"
+        + "    msg = \"lambda: x\"\n"
+        + "    # lambda: x\n"
+        + "    print(msg, s1, s2, s3)\n"
+    )
+    diags = lint_source("masked.krn", src, cfg)
     assert_eq(diags.length(), 0)
 
+def _t_w001_w002_w003_w004_w005_style_rules():
+    cfg = default_config()
+    assert_eq(cfg["maxLineLength"], 120)
+
+    # W001 missing header + W002 tab indentation + W005 bad class/fn names
+    bad = "class bad_class:\n\tdef BadFunc():\n\t    return 1\n"
+    d1 = lint_source("s.krn", bad, cfg)
+    assert_true(_has_code(d1, "W001"))
+    assert_true(_has_code(d1, "W002"))
+    assert_eq(_count_code(d1, "W005"), 2)
+
+    # W003 default 120-char line limit
+    line_120 = "x = '" + _repeat("a", 114) + "'"
+    line_121 = "x = '" + _repeat("a", 115) + "'"
+    assert_eq(line_120.length(), 120)
+    assert_eq(line_121.length(), 121)
+    assert_false(_has_code(lint_source("l.krn", "# kirana: language=en\n" + line_120 + "\n", cfg), "W003"))
+    assert_true(_has_code(lint_source("l.krn", "# kirana: language=en\n" + line_121 + "\n", cfg), "W003"))
+
+    # W004 maxFileLines (trailing LF must not inflate line count by +1)
+    cfg_small = default_config()
+    cfg_small["maxFileLines"] = 3
+    assert_false(_has_code(lint_source("ok3.krn", "# kirana: language=en\na = 1\nb = 2\n", cfg_small), "W004"))
+    assert_true(_has_code(lint_source("big.krn", "# kirana: language=en\na = 1\nb = 2\nc = 3\n", cfg_small), "W004"))
+
+    # Literal UTF-8 BOM (U+FEFF) + CRLF on valid header passes W001
+    bom_valid = "﻿" + "# kirana: language=en\r\nx = 1\r\n"
+    assert_eq(lint_source("bom.krn", bom_valid, cfg).length(), 0)
+
+def _t_d001_d002_multiline_def_and_decorators():
+    cfg = default_config()
+    cfg["requireKdoc"] = true
+    good = (
+        "# kirana: language=en\n"
+        + "## Public service handler.\n"
+        + "@cached\n"
+        + "class UserService:\n"
+        + "    ## Formats a user tuple.\n"
+        + "    ## @param items: Pair list.\n"
+        + "    ## @param sep: Delimiter string.\n"
+        + "    @route('/users')\n"
+        + "    def format_users(\n"
+        + "        items: list[tuple[int, int]] = (1, 2),\n"
+        + "        sep: str = ',',\n"
+        + "    ) -> str:\n"
+        + "        return sep\n"
+        + "    def _private_helper():\n"
+        + "        return 1\n"
+    )
+    assert_eq(lint_source("svc.krn", good, cfg).length(), 0)
+
+    bad = (
+        "# kirana: language=en\n"
+        + "class MissingDoc:\n"
+        + "    ## Bad param.\n"
+        + "    ## @param ghost: Does not exist.\n"
+        + "    @logged\n"
+        + "    def run_task(real: int):\n"
+        + "        return real\n"
+    )
+    diags = lint_source("bad_doc.krn", bad, cfg)
+    assert_true(_has_code(diags, "D001"))
+    assert_true(_has_code(diags, "D002"))
+
+def _t_kannada_kn_and_knu_support():
+    cfg = default_config()
+    cfg["requireKdoc"] = true
+
+    kn_clean = (
+        "# kirana: language=kn\n"
+        + "inda kirana.math tago sqrt\n"
+        + "## Root helper.\n"
+        + "## @param x: Input.\n"
+        + "kriya root_val(x: float) -> float:\n"
+        + "    kodu sqrt(x)\n"
+    )
+    assert_eq(lint_source("kn_ok.krn", kn_clean, cfg).length(), 0)
+
+    kn_bad = (
+        "# kirana: language=kn\n"
+        + "inda kirana.math tago sqrt, sin\n"
+        + "sankhye = 10\n"
+        + "nodu:\n"
+        + "    work()\n"
+        + "tappu:\n"
+        + "    bidu\n"
+        + "prati x alli [1, 2]:\n"
+        + "    cb(lambda: use(x))\n"
+        + "roopa bad_roopa:\n"
+        + "    kriya BadKriya():\n"
+        + "        kodu sqrt(1)\n"
+    )
+    kn_diags = lint_source("kn_bad.krn", kn_bad, cfg)
+    assert_true(_has_code(kn_diags, "E002"))
+    assert_true(_has_code(kn_diags, "E003"))
+    assert_true(_has_code(kn_diags, "E004"))
+    assert_true(_has_code(kn_diags, "E005"))
+    assert_true(_has_code(kn_diags, "W005"))
+    assert_true(_has_code(kn_diags, "D001"))
+
+    # Kannada Unicode (knu): non-Latin identifiers must NOT trigger false W005
+    knu_clean = (
+        "# kirana: language=knu\n"
+        + "ಇಂದ kirana.math ತಗೋ sqrt ಆಗಿ ವರ್ಗಮೂಲ\n"
+        + "## ಸಂಖ್ಯೆಯ ವರ್ಗಮೂಲ.\n"
+        + "## @param ಅ: ಒಳಬರುವ ಸಂಖ್ಯೆ.\n"
+        + "ರೂಪ ಗಣಕ:\n"
+        + "    ## ಲೆಕ್ಕ.\n"
+        + "    ## @param ಅ: ಸಂಖ್ಯೆ.\n"
+        + "    ಕ್ರಿಯೆ ಲೆಕ್ಕ(ಅ):\n"
+        + "        ಕೊಡು ವರ್ಗಮೂಲ(ಅ)\n"
+    )
+    assert_eq(lint_source("knu_ok.krn", knu_clean, cfg).length(), 0)
+
+    knu_bad = (
+        "# kirana: language=knu\n"
+        + "ಇಂದ kirana.math ತಗೋ sin\n"
+        + "ಸಂಖ್ಯೆ = 5\n"
+        + "ನೋಡು:\n"
+        + "    work()\n"
+        + "ತಪ್ಪು:\n"
+        + "    ಬಿಡು\n"
+        + "ಪ್ರತಿ ಅಂಕಿ ಅಲ್ಲಿ [1, 2]:\n"
+        + "    cb(lambda: use(ಅಂಕಿ))\n"
+    )
+    knu_diags = lint_source("knu_bad.krn", knu_bad, cfg)
+    assert_true(_has_code(knu_diags, "E002"))
+    assert_true(_has_code(knu_diags, "E003"))
+    assert_true(_has_code(knu_diags, "E004"))
+    assert_true(_has_code(knu_diags, "E005"))
+    assert_false(_has_code(knu_diags, "W005"))
+
+def _t_cli_argv0_flags_and_unknown_rejection():
+    # argv()[0] must be processed (not skipped)
+    o1 = parse_cli_args(["--kdoc", "--strict", "--json", "--max-line-length", "100", "src"])
+    assert_eq(o1["error"], "")
+    assert_true(o1["req_kdoc"])
+    assert_true(o1["strict"])
+    assert_true(o1["as_json"])
+    assert_eq(o1["max_line_length"], 100)
+    assert_eq(o1["target"], "src")
+
+    o2 = parse_cli_args(["src/main.krn", "--max-line-length=88", "--config=custom.json"])
+    assert_eq(o2["error"], "")
+    assert_eq(o2["target"], "src/main.krn")
+    assert_eq(o2["max_line_length"], 88)
+    assert_eq(o2["cfg_path"], "custom.json")
+
+    o_help = parse_cli_args(["--help"])
+    assert_eq(o_help["error"], "")
+    assert_true(o_help["show_help"])
+
+    o_unk = parse_cli_args(["--unknown-flag"])
+    assert_true(o_unk["error"].find("Unknown option") >= 0)
+
+    o_bad_len = parse_cli_args(["--max-line-length", "abc"])
+    assert_true(o_bad_len["error"].find("Invalid positive integer") >= 0)
+
+def _t_config_and_json_report_contract():
+    cfg_missing = load_config("nonexistent_kiranalint_cfg.json", ".")
+    assert_true(cfg_missing["configWarning"].length() > 0)
+
+    cfg = default_config()
+    cfg["requireKdoc"] = true
+    rep = lint_path("src", cfg)
+    assert_true(rep["files"] >= 8)
+    assert_eq(rep["errors"], 0)
+    assert_eq(rep["warnings"], 0)
+    assert_eq(rep["infos"], 0)
+
+    encoded = json_encode(rep)
+    decoded = json_decode(encoded)
+    assert_eq(decoded["files"], rep["files"])
+    assert_eq(decoded["errors"], 0)
+    assert_eq(decoded["warnings"], 0)
+    assert_eq(decoded["infos"], 0)
+
+## Runs the KiranaLint unit test suite.
 def main():
     s = TestSuite("kiranalint")
-    s.test("detects loop closure trap and builtin shadowing", _t_detects_loop_closure_and_shadowing)
-    s.test("detects KDoc param mismatch and unused import", _t_detects_kdoc_param_mismatch_and_unused_import)
-    s.test("clean KEP-001/002 file passes with 0 findings", _t_clean_kep_compliant_file_has_zero_findings)
+    s.test("E001 intrinsics and exact lib/kirana/ exemption", _t_e001_intrinsics_and_exact_stdlib_exemption)
+    s.test("E002 silent except pass vs handled except", _t_e002_silent_except_and_handled_except)
+    s.test("E003 builtin shadowing vs equality", _t_e003_builtin_shadowing_and_comparisons)
+    s.test("E004 nested loops and rebound lambda param guard", _t_e004_nested_loops_and_rebound_lambda_param)
+    s.test("E005 multi-line imports, aliases, and f-string usage", _t_e005_multiline_imports_aliases_and_fstrings)
+    s.test("strings and comments are masked against false positives", _t_strings_and_comments_are_masked)
+    s.test("W001-W005 style rules and 120-char default", _t_w001_w002_w003_w004_w005_style_rules)
+    s.test("D001-D002 KDoc with multi-line def and @decorators", _t_d001_d002_multiline_def_and_decorators)
+    s.test("Kannada kn and knu profiles", _t_kannada_kn_and_knu_support)
+    s.test("CLI argv()[0], flags, and unknown flag rejection", _t_cli_argv0_flags_and_unknown_rejection)
+    s.test("config warnings and JSON report contract", _t_config_and_json_report_contract)
     s.finish()
 
 main()

@@ -1,0 +1,226 @@
+# kirana: language=en
+## kiranalint.lang — Multilingual Profile Detection (`en`/`kn`/`knu`) and String/Comment Masking.
+
+from diag import is_ident_char, starts_with, strip_bom
+
+def _spaces(count: int) -> str:
+    if count <= 0:
+        return ""
+    out = []
+    i = 0
+    while i < count:
+        out.append(" ")
+        i = i + 1
+    return "".join(out)
+
+## Parses the KEP-001 language directive (`# kirana: language=en|kn|knu`) on line 1.
+## @param lines: Pre-split source lines.
+## @returns `"en"`, `"kn"`, `"knu"`, or `""` when the directive is absent or invalid.
+def parse_language_header(lines: list) -> str:
+    if lines.length() == 0:
+        return ""
+    first = strip_bom(lines[0]).replace("\r", "").strip()
+    prefix = "# kirana: language="
+    if not starts_with(first, prefix):
+        return ""
+    val = first[prefix.length() : first.length()].strip()
+    if val == "en" or val == "kn" or val == "knu":
+        return val
+    return ""
+
+## Returns the keyword and shadowable-builtin profile dictionary for `lang`.
+## @param lang: Language identifier (`"en"`, `"kn"`, `"knu"`, or `""` for English default).
+## @returns Profile dictionary containing keyword spellings and shadowable built-ins.
+def lang_profile(lang: str) -> dict:
+    if lang == "kn":
+        return {
+            "lang": "kn",
+            "kw_def": "kriya",
+            "kw_class": "roopa",
+            "kw_for": "prati",
+            "kw_in": "alli",
+            "kw_except": "tappu",
+            "kw_pass": "bidu",
+            "kw_from": "inda",
+            "kw_import": "tago",
+            "kw_as": "aagi",
+            "kw_lambda": "lambda",
+            "builtins": {
+                "sankhye": true, "padya": true, "dashamsha": true, "tarka": true,
+                "patti": true, "kosha": true, "gumpu": true, "vidha": true,
+                "shreni": true, "mudrisu": true, "malagu": true
+            }
+        }
+    if lang == "knu":
+        return {
+            "lang": "knu",
+            "kw_def": "ಕ್ರಿಯೆ",
+            "kw_class": "ರೂಪ",
+            "kw_for": "ಪ್ರತಿ",
+            "kw_in": "ಅಲ್ಲಿ",
+            "kw_except": "ತಪ್ಪು",
+            "kw_pass": "ಬಿಡು",
+            "kw_from": "ಇಂದ",
+            "kw_import": "ತಗೋ",
+            "kw_as": "ಆಗಿ",
+            "kw_lambda": "lambda",
+            "builtins": {
+                "ಸಂಖ್ಯೆ": true, "ಪಠ್ಯ": true, "ದಶಾಂಶ": true, "ತರ್ಕ": true,
+                "ಪಟ್ಟಿ": true, "ಕೋಶ": true, "ಗುಂಪು": true, "ವಿಧ": true,
+                "ಶ್ರೇಣಿ": true, "ಮುದ್ರಿಸು": true, "ಮಲಗು": true
+            }
+        }
+    return {
+        "lang": "en",
+        "kw_def": "def",
+        "kw_class": "class",
+        "kw_for": "for",
+        "kw_in": "in",
+        "kw_except": "except",
+        "kw_pass": "pass",
+        "kw_from": "from",
+        "kw_import": "import",
+        "kw_as": "as",
+        "kw_lambda": "lambda",
+        "builtins": {
+            "int": true, "str": true, "float": true, "bool": true,
+            "list": true, "dict": true, "set": true, "len": true,
+            "type": true, "range": true, "print": true, "input": true
+        }
+    }
+
+def _is_fstring_prefix(cps: list, quote_idx: int) -> bool:
+    if quote_idx <= 0:
+        return false
+    prev = cps[quote_idx - 1]
+    if prev != 102 and prev != 70:
+        return false
+    if quote_idx == 1:
+        return true
+    return not is_ident_char(cps[quote_idx - 2])
+
+def _scan_fexpr(ln: str, cps: list, n: int, start_idx: int, parts: list) -> int:
+    parts.append(" ")
+    i = start_idx + 1
+    depth = 1
+    seg = i
+    while i < n and depth > 0:
+        cp = cps[i]
+        if cp == 123:
+            depth = depth + 1
+            i = i + 1
+        elif cp == 125:
+            depth = depth - 1
+            if depth == 0:
+                if i > seg:
+                    parts.append(ln[seg : i])
+                parts.append(" ")
+                return i + 1
+            i = i + 1
+        elif cp == 34 or cp == 39:
+            if i > seg:
+                parts.append(ln[seg : i])
+            q = cp
+            s0 = i
+            i = i + 1
+            while i < n:
+                if cps[i] == 92:
+                    i = i + 2 if i + 1 < n else i + 1
+                elif cps[i] == q:
+                    i = i + 1
+                    break
+                else:
+                    i = i + 1
+            parts.append(_spaces(i - s0))
+            seg = i
+        else:
+            i = i + 1
+    if i > seg:
+        parts.append(ln[seg : i])
+    return i
+
+def _mask_single_line(ln: str, state: dict) -> str:
+    cps = []
+    for cp in ln:
+        cps.append(cp)
+    n = cps.length()
+    parts = []
+    i = 0
+    while i < n:
+        if state["triple"] != 0:
+            q = 39 if state["triple"] == 1 else 34
+            is_f = state["triple_f"]
+            m0 = i
+            while i < n:
+                cp = cps[i]
+                if cp == 92:
+                    i = i + 2 if i + 1 < n else i + 1
+                elif is_f and cp == 123:
+                    if i + 1 < n and cps[i + 1] == 123:
+                        i = i + 2
+                    else:
+                        if i > m0:
+                            parts.append(_spaces(i - m0))
+                        i = _scan_fexpr(ln, cps, n, i, parts)
+                        m0 = i
+                elif i + 2 < n and cp == q and cps[i + 1] == q and cps[i + 2] == q:
+                    i = i + 3
+                    state["triple"] = 0
+                    state["triple_f"] = false
+                    break
+                else:
+                    i = i + 1
+            if i > m0:
+                parts.append(_spaces(i - m0))
+            continue
+
+        seg = i
+        while i < n and cps[i] != 35 and cps[i] != 34 and cps[i] != 39:
+            i = i + 1
+        if i > seg:
+            parts.append(ln[seg : i])
+        if i >= n:
+            break
+        cp = cps[i]
+        if cp == 35:
+            break
+        q = cp
+        is_f = _is_fstring_prefix(cps, i)
+        if i + 2 < n and cps[i + 1] == q and cps[i + 2] == q:
+            parts.append("   ")
+            state["triple"] = 1 if q == 39 else 2
+            state["triple_f"] = is_f
+            i = i + 3
+        else:
+            m0 = i
+            i = i + 1
+            while i < n:
+                c = cps[i]
+                if c == 92:
+                    i = i + 2 if i + 1 < n else i + 1
+                elif is_f and c == 123:
+                    if i + 1 < n and cps[i + 1] == 123:
+                        i = i + 2
+                    else:
+                        if i > m0:
+                            parts.append(_spaces(i - m0))
+                        i = _scan_fexpr(ln, cps, n, i, parts)
+                        m0 = i
+                elif c == q:
+                    i = i + 1
+                    break
+                else:
+                    i = i + 1
+            if i > m0:
+                parts.append(_spaces(i - m0))
+    return "".join(parts)
+
+## Masks string literals and `#` comments across `lines` while preserving columns.
+## @param lines: Pre-split raw source lines.
+## @returns List of masked lines with identical line count and code column offsets.
+def mask_lines(lines: list) -> list:
+    out = []
+    state = {"triple": 0, "triple_f": false}
+    for ln in lines:
+        out.append(_mask_single_line(ln, state))
+    return out
