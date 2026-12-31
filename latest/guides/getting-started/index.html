@@ -2,14 +2,14 @@
 <a href="../../">Home</a>
 <h3>Documentation Guides</h3>
 <a href="../../guides/configuration/">Configuration</a>
-<a class="active" href="../../guides/getting-started/">Getting Started</a>
 <a href="../../guides/rules/">Rules</a>
+<a class="active" href="../../guides/getting-started/">Getting Started</a>
 <h3>API Reference</h3>
+<a href="../../api/rules-correctness/">rules_correctness</a>
+<a href="../../api/engine/">engine</a>
 <a href="../../api/main/">main</a>
 <a href="../../api/rules-style/">rules_style</a>
-<a href="../../api/config/">config</a>
-<a href="../../api/engine/">engine</a>
-<a href="../../api/rules-correctness/">rules_correctness</a></aside><main><h1>Getting Started with KiranaLint</h1>
+<a href="../../api/config/">config</a></aside><main><h1>Getting Started with KiranaLint</h1>
 <p><strong>KiranaLint</strong> is the official static analyzer and style linter for <strong>KiranaLang</strong> enforcing <strong>KEP-001 (Style Guide)</strong> and <strong>KEP-002 (<code>##</code> KDoc Documentation Standard)</strong>. Written in pure KiranaLang and compiled to a standalone native binary, it analyzes entire workspaces in milliseconds with zero runtime dependencies.</p>
 <div class="mermaid-card"><div class="mermaid">flowchart LR
     Src[&quot;KiranaLang Files (.krn)&quot;] --&gt; Cfg[&quot;kiranalint.json Config&quot;]
@@ -91,7 +91,7 @@ jobs:
         run: |
           curl -fsSL https://github.com/rvanveshana/kiranalint/releases/latest/download/kiranalint-linux-x86_64.tar.gz | tar -xz -C /usr/local/bin
       - name: Run Static Analysis
-        run: kiranalint src/ --strict --kdoc</code></pre></div><div class="pager"><a class="pager-card" href="../../guides/configuration/"><small>&larr; Previous</small><strong>Configuration</strong></a><a class="pager-card right" href="../../guides/rules/"><small>Next &rarr;</small><strong>Rules</strong></a></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranalint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page"><h3>On This Page</h3>
+        run: kiranalint src/ --strict --kdoc</code></pre></div><div class="pager"><a class="pager-card" href="../../guides/rules/"><small>&larr; Previous</small><strong>Rules</strong></a><a class="pager-card right" href="../../api/rules-correctness/"><small>Next &rarr;</small><strong>rules_correctness</strong></a></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranalint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page"><h3>On This Page</h3>
 <a class="toc-h2" href="#installation">Installation</a>
 <a class="toc-h3" href="#option-1-download-prebuilt-binary">Option 1: Download Prebuilt Binary</a>
 <a class="toc-h3" href="#option-2-build-from-source-with-kiranalang">Option 2: Build from Source with KiranaLang</a>
