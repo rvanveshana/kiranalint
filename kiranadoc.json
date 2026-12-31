@@ -6,14 +6,17 @@
                      "v0.1"
                  ],
     "versionGranularity":  "minor",
-    "description":  "Fast configurable static analyzer \u0026 KEP-001/KEP-002 style linter for KiranaLang.",
+    "description":  "Fast configurable static analyzer and KEP-001/KEP-002 style linter for KiranaLang.",
+    "author":  "Ravikirana Byadarahalli",
+    "sponsorName":  "RV Anveshana",
+    "sponsorUrl":  "https://rvanveshana.com",
     "repoUrl":  "https://github.com/rvanveshana/kiranalint",
     "baseUrl":  "https://rvanveshana.github.io/kiranalint",
     "docsDir":  "docs",
+    "assetsDir":  "docs/assets",
     "sources":  [
                     "src"
                 ],
     "outDir":  "site",
-    "accent":  "#ec4899",
-    "customFooterHtml":  "Built with KiranaDoc \u0026middot; Author: Ravikirana Byadarahalli \u0026middot; Sponsored by \u003ca href=\"https://rvanveshana.com\" target=\"_blank\" rel=\"noopener\"\u003eRV Anveshana\u003c/a\u003e"
+    "accent":  "#ec4899"
 }
