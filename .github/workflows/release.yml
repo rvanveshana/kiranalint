@@ -36,30 +36,35 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p /tmp/kirana-bin
-          URL="https://github.com/rvanveshana/kiranalang/releases/latest/download/kirana-${{ matrix.target }}.tar.gz"
+          mkdir -p _kirana_bin
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             URL="https://github.com/rvanveshana/kiranalang/releases/latest/download/kirana-${{ matrix.target }}.zip"
-          fi
-          if curl -fsSL "$URL" -o /tmp/kirana-pkg; then
-            if [ "${{ matrix.os }}" = "windows-latest" ]; then
-              unzip -qo /tmp/kirana-pkg -d /tmp/kirana-bin
+            if curl -fsSL "$URL" -o _kirana_pkg.zip; then
+              pwsh -NoProfile -Command "Expand-Archive -Path _kirana_pkg.zip -DestinationPath _kirana_bin -Force"
             else
-              tar -xzf /tmp/kirana-pkg -C /tmp/kirana-bin
+              git clone --depth 1 https://github.com/rvanveshana/kiranalang.git _kiranalang
+              (cd _kiranalang && zig build -Doptimize=ReleaseSafe)
+              cp _kiranalang/zig-out/bin/kirana.exe _kirana_bin/
+              cp -r _kiranalang/lib _kirana_bin/
             fi
           else
-            git clone --depth 1 https://github.com/rvanveshana/kiranalang.git /tmp/kiranalang
-            (cd /tmp/kiranalang && zig build -Doptimize=ReleaseSafe)
-            cp /tmp/kiranalang/zig-out/bin/kirana${{ matrix.ext }} /tmp/kirana-bin/
-            cp -r /tmp/kiranalang/lib /tmp/kirana-bin/
+            URL="https://github.com/rvanveshana/kiranalang/releases/latest/download/kirana-${{ matrix.target }}.tar.gz"
+            if curl -fsSL "$URL" -o _kirana_pkg.tar.gz; then
+              tar -xzf _kirana_pkg.tar.gz -C _kirana_bin
+            else
+              git clone --depth 1 https://github.com/rvanveshana/kiranalang.git _kiranalang
+              (cd _kiranalang && zig build -Doptimize=ReleaseSafe)
+              cp _kiranalang/zig-out/bin/kirana _kirana_bin/
+              cp -r _kiranalang/lib _kirana_bin/
+            fi
           fi
       - name: Test & Build KiranaLint Native Binary
         shell: bash
         run: |
           set -euo pipefail
-          /tmp/kirana-bin/kirana${{ matrix.ext }} test
+          ./_kirana_bin/kirana${{ matrix.ext }} test
           mkdir -p dist
-          /tmp/kirana-bin/kirana${{ matrix.ext }} build src/main.krn -o "dist/kiranalint${{ matrix.ext }}"
+          ./_kirana_bin/kirana${{ matrix.ext }} build src/main.krn -o "dist/kiranalint${{ matrix.ext }}"
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             pwsh -NoProfile -Command "Compress-Archive -Path dist/kiranalint.exe,README.md -DestinationPath dist/kiranalint-${{ matrix.target }}.zip -Force"
           else
