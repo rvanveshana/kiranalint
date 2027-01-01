@@ -35,6 +35,23 @@ def _collect_krn_files(root: str, ignore_paths: list, out: list):
             out.append(full)
     return none
 
+def _is_suppressed(lines: list, line_no: int, code: str) -> bool:
+    if line_no < 1 or line_no > lines.length():
+        return false
+    ln = lines[line_no - 1]
+    marker = "# kiranalint: ignore"
+    pos = ln.find(marker)
+    if pos < 0:
+        return false
+    rest = ln[pos + marker.length() : ln.length()].strip()
+    if rest == "":
+        return true
+    for part in rest.replace(",", " ").split(" "):
+        tok = part.strip()
+        if tok == code or tok == "*":
+            return true
+    return false
+
 ## Lints a single Kirana source string and returns all findings.
 ## @param path: Display file path.
 ## @param source: Full UTF-8 source text.
@@ -49,18 +66,29 @@ def lint_source(path: str, source: str, cfg: dict, matchers = none) -> list:
     hdr = parse_language_header(lines)
     profile = lang_profile(hdr)
     masked = mask_lines(lines)
-    res = check_correctness(path, lines, cfg, masked, profile)
+    raw = check_correctness(path, lines, cfg, masked, profile)
     for d in check_style_and_kdoc(path, lines, cfg, masked, profile, hdr, matchers):
-        res.append(d)
+        raw.append(d)
+    res = []
+    for d in raw:
+        if not _is_suppressed(lines, d["line"], d["code"]):
+            res.append(d)
     return res
 
-## Lints a file or directory recursively and returns a summary report dictionary.
-## @param target: File or directory path to lint.
+## Lints a list of files or directories recursively and returns a summary report dictionary.
+## @param targets: List of file or directory paths to lint.
 ## @param cfg: Linter configuration dictionary.
 ## @returns Summary dictionary with `files`, `findings`, `errors`, `warnings`, and `infos`.
-def lint_path(target: str, cfg: dict) -> dict:
+def lint_paths(targets: list, cfg: dict) -> dict:
     files = []
-    _collect_krn_files(target, cfg["ignorePaths"], files)
+    seen = {}
+    for target in targets:
+        batch = []
+        _collect_krn_files(target, cfg["ignorePaths"], batch)
+        for f in batch:
+            if not seen.contains(f):
+                seen[f] = true
+                files.append(f)
     matchers = create_style_matchers()
     findings = []
     errs = 0
@@ -88,3 +116,10 @@ def lint_path(target: str, cfg: dict) -> dict:
         "warnings": warns,
         "infos": infos
     }
+
+## Lints a file or directory recursively and returns a summary report dictionary.
+## @param target: File or directory path to lint.
+## @param cfg: Linter configuration dictionary.
+## @returns Summary dictionary with `files`, `findings`, `errors`, `warnings`, and `infos`.
+def lint_path(target: str, cfg: dict) -> dict:
+    return lint_paths([target], cfg)

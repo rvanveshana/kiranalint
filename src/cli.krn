@@ -7,7 +7,7 @@ from diag import starts_with
 ## @returns Single-line CLI usage syntax description.
 def usage_text() -> str:
     return (
-        "Usage: kiranalint [path] [--json] [--strict] [--kdoc] "
+        "Usage: kiranalint [path ...] [--json] [--strict] [--kdoc] "
         + "[--config <file>] [--max-line-length <N>] [--help]"
     )
 
@@ -25,10 +25,11 @@ def _parse_positive_int(raw: str) -> int:
 
 ## Parses raw CLI argument list `args` (starting at index 0) into options.
 ## @param args: List of CLI arguments returned by `kirana.sys.argv()`.
-## @returns Options dictionary containing parsed flags, `target`, `show_help`, and `error`.
+## @returns Options dictionary containing parsed flags, `target`, `targets`, `show_help`, and `error`.
 def parse_cli_args(args: list) -> dict:
     opts = {
         "target": ".",
+        "targets": [],
         "as_json": false,
         "strict": false,
         "req_kdoc": false,
@@ -82,6 +83,9 @@ def parse_cli_args(args: list) -> dict:
             opts["error"] = "Unknown option '" + a + "'"
             return opts
         elif a != "":
-            opts["target"] = a
+            opts["targets"].append(a)
         i = i + 1
+    if opts["targets"].length() == 0:
+        opts["targets"].append(".")
+    opts["target"] = opts["targets"][0]
     return opts

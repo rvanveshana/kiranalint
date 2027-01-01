@@ -5,7 +5,7 @@ from kirana.sys import argv, exit
 from kirana.json import encode as json_encode
 from cli import parse_cli_args, usage_text
 from config import load_config
-from engine import lint_path
+from engine import lint_paths
 
 def _print_terminal_report(rep: dict):
     for d in rep["findings"]:
@@ -44,7 +44,7 @@ def main():
     if not opts["as_json"] and cfg["configWarning"] != "":
         print(cfg["configWarning"])
 
-    rep = lint_path(opts["target"], cfg)
+    rep = lint_paths(opts["targets"], cfg)
 
     if opts["as_json"]:
         print(json_encode(rep))

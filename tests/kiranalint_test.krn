@@ -262,8 +262,30 @@ def _t_cli_argv0_flags_and_unknown_rejection():
     o_unk = parse_cli_args(["--unknown-flag"])
     assert_true(o_unk["error"].find("Unknown option") >= 0)
 
+    o_multi = parse_cli_args(["--kdoc", "--strict", "lib", "cli"])
+    assert_eq(o_multi["error"], "")
+    assert_eq(o_multi["target"], "lib")
+    assert_eq(o_multi["targets"].length(), 2)
+    assert_eq(o_multi["targets"][1], "cli")
+
     o_bad_len = parse_cli_args(["--max-line-length", "abc"])
     assert_true(o_bad_len["error"].find("Invalid positive integer") >= 0)
+
+def _t_inline_suppression_comments():
+    cfg = default_config()
+    src = (
+        "# kirana: language=en\n"
+        + "from kirana.path import exists  # kiranalint: ignore E005\n"
+        + "def Button():  # kiranalint: ignore W005\n"
+        + "    return 1\n"
+        + "def BadName():\n"
+        + "    return 2\n"
+    )
+    diags = lint_source("sup.krn", src, cfg)
+    assert_false(_has_code(diags, "E005"))
+    assert_eq(diags.length(), 1)
+    assert_eq(diags[0]["code"], "W005")
+    assert_eq(diags[0]["line"], 5)
 
 def _t_config_and_json_report_contract():
     cfg_missing = load_config("nonexistent_kiranalint_cfg.json", ".")
@@ -297,6 +319,7 @@ def main():
     s.test("D001-D002 KDoc with multi-line def and @decorators", _t_d001_d002_multiline_def_and_decorators)
     s.test("Kannada kn and knu profiles", _t_kannada_kn_and_knu_support)
     s.test("CLI argv()[0], flags, and unknown flag rejection", _t_cli_argv0_flags_and_unknown_rejection)
+    s.test("inline # kiranalint: ignore suppression comments", _t_inline_suppression_comments)
     s.test("config warnings and JSON report contract", _t_config_and_json_report_contract)
     s.finish()
 
