@@ -2,17 +2,17 @@
 <a href="../../">Home</a>
 <h3>Documentation Guides</h3>
 <a class="active" href="../../guides/configuration/">Configuration</a>
-<a href="../../guides/getting-started/">Getting Started</a>
 <a href="../../guides/rules/">Rules</a>
+<a href="../../guides/getting-started/">Getting Started</a>
 <h3>API Reference</h3>
+<a href="../../api/rules-correctness/">rules_correctness</a>
 <a href="../../api/diag/">diag</a>
-<a href="../../api/main/">main</a>
-<a href="../../api/rules-style/">rules_style</a>
-<a href="../../api/config/">config</a>
 <a href="../../api/engine/">engine</a>
+<a href="../../api/main/">main</a>
 <a href="../../api/cli/">cli</a>
+<a href="../../api/rules-style/">rules_style</a>
 <a href="../../api/lang/">lang</a>
-<a href="../../api/rules-correctness/">rules_correctness</a></aside><main><h1>Configuration &amp; Architecture</h1>
+<a href="../../api/config/">config</a></aside><main><h1>Configuration &amp; Architecture</h1>
 <p>KiranaLint loads <code>kiranalint.json</code> automatically so project teams can share line budgets, strictness settings, disabled rules, and ignored directories without repeating CLI flags.</p>
 <h2 id="config-discovery-order">Config Discovery Order</h2>
 <ol>
@@ -186,7 +186,7 @@
 <li><strong>No ReDoS risk</strong>: All regexes run on <code>kirana.regex</code>'s Thompson NFA / PikeVM engine (<code>O(n)</code> worst-case time) and are compiled once per run.</li>
 <li><strong>Single-pass <code>E005</code> analysis</strong>: Identifier counts are computed once per file rather than rescanning the source for each imported symbol.</li>
 <li><strong>Deterministic output</strong>: Directory entries are lexicographically sorted so CI diffs and JSON snapshots remain stable across Windows and Linux filesystems.</li>
-</ul><div class="ko-mob"><a class="ko-mob-brand" href="https://rvanveshana.com" target="_blank" rel="noopener"><img class="ko-mob-logo" src="https://rvanveshana.com/assets/logos/logo1.svg" alt="RV Anveshana" loading="lazy"><div><small>SPONSORED BY</small><strong>RV Anveshana</strong></div></a><a class="ko-mob-btn" href="https://razorpay.me/@ravikiranabyadarahalli" target="_blank" rel="noopener">&hearts; Sponsor</a></div><div class="pager"><a class="pager-card" href="../../"><small>&larr; Previous</small><strong>Overview</strong></a><a class="pager-card right" href="../../guides/getting-started/"><small>Next &rarr;</small><strong>Getting Started</strong></a></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranalint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; <a href="https://razorpay.me/@ravikiranabyadarahalli" target="_blank" rel="noopener">&hearts; Sponsor</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page">
+</ul><div class="ko-mob"><a class="ko-mob-brand" href="https://rvanveshana.com" target="_blank" rel="noopener"><img class="ko-mob-logo" src="https://rvanveshana.com/assets/logos/logo1.svg" alt="RV Anveshana" loading="lazy"><div><small>SPONSORED BY</small><strong>RV Anveshana</strong></div></a><a class="ko-mob-btn" href="https://razorpay.me/@ravikiranabyadarahalli" target="_blank" rel="noopener">&hearts; Sponsor</a></div><div class="pager"><a class="pager-card" href="../../"><small>&larr; Previous</small><strong>Overview</strong></a><a class="pager-card right" href="../../guides/rules/"><small>Next &rarr;</small><strong>Rules</strong></a></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranalint/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; <a href="https://razorpay.me/@ravikiranabyadarahalli" target="_blank" rel="noopener">&hearts; Sponsor</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page">
 <h3>On This Page</h3>
 <a class="toc-h2" href="#config-discovery-order">Config Discovery Order</a>
 <a class="toc-h2" href="#kiranalint-json-schema">kiranalint.json Schema</a>
