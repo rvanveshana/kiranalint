@@ -1,5 +1,11 @@
 # kirana: language=en
 ## kiranalint.engine — Recursive File Discovery & Deterministic Lint Execution Engine.
+##
+## Orchestrates single-source linting (`lint_source`), multi-target recursive traversal
+## (`lint_paths`), and single-target convenience runs (`lint_path`). Directory listings are
+## lexicographically sorted before recursion so diagnostic ordering is identical across Windows,
+## Linux, and macOS filesystems. Also applies line-level `# kiranalint: ignore` suppressions and
+## emits engine-level `E000` diagnostics if a discovered `.krn` file cannot be read.
 
 from kirana.path import exists, is_dir, list_dir, path_join, read_text
 from diag import ends_with, make_diag, sort_strings, strip_bom
@@ -52,12 +58,51 @@ def _is_suppressed(lines: list, line_no: int, code: str) -> bool:
             return true
     return false
 
-## Lints a single Kirana source string and returns all findings.
-## @param path: Display file path.
-## @param source: Full UTF-8 source text.
-## @param cfg: Linter configuration dictionary.
-## @param matchers: Optional precompiled style matchers from `create_style_matchers()`.
-## @returns List of diagnostic finding dictionaries.
+## Lints a single KiranaLang source string in memory and returns filtered diagnostics.
+##
+## Strips any leading UTF-8 BOM, normalizes `\r\n` and `\r` line endings to `\n`, removes a
+## single trailing newline so `W004` line counts are not inflated by +1, parses the line-1
+## language header, masks strings and comments once, and runs both `check_correctness` and
+## `check_style_and_kdoc`. Finally, any finding whose 1-based line contains a matching
+## `# kiranalint: ignore` inline comment (bare, `*`, or comma/space-separated rule codes) is
+## suppressed.
+##
+## @param path: Display file path attached to each finding (also checked for `lib/kirana/` `E001` exemption).
+## @param source: Full UTF-8 source text to analyze.
+## @param cfg: Effective configuration dictionary from `default_config()` or `load_config()`.
+## @param matchers: Optional precompiled regex dictionary from `create_style_matchers()`; compiled on demand if `none`.
+## @returns List of diagnostic dictionaries sorted by rule phase (correctness first, then style/KDoc).
+## @note Passing precompiled `matchers` avoids recompiling naming regexes when linting many files.
+## @see engine.lint_paths, rules_correctness.check_correctness, rules_style.check_style_and_kdoc
+## @example Linting an in-memory snippet with default rules
+## ```kirana
+## from config import default_config
+## from engine import lint_source
+##
+## src = "# kirana: language=en\nint = 42\n"
+## findings = lint_source("demo.krn", src, default_config())
+## # findings[0]["code"] == "E003"
+## ```
+## @example Reusing precompiled matchers across multiple buffers
+## ```kirana
+## from config import default_config
+## from engine import lint_source
+## from rules_style import create_style_matchers
+##
+## cfg = default_config()
+## matchers = create_style_matchers()
+## f1 = lint_source("a.krn", "# kirana: language=en\nx = 1\n", cfg, matchers)
+## f2 = lint_source("b.krn", "# kirana: language=en\ny = 2\n", cfg, matchers)
+## ```
+## @example Suppressing a specific rule on one line with an inline comment
+## ```kirana
+## from config import default_config
+## from engine import lint_source
+##
+## src = "# kirana: language=en\ndef Button():  # kiranalint: ignore W005\n    return 1\n"
+## findings = lint_source("ui.krn", src, default_config())
+## # findings.length() == 0
+## ```
 def lint_source(path: str, source: str, cfg: dict, matchers = none) -> list:
     clean = strip_bom(source).replace("\r\n", "\n").replace("\r", "\n")
     if ends_with(clean, "\n"):
@@ -75,10 +120,47 @@ def lint_source(path: str, source: str, cfg: dict, matchers = none) -> list:
             res.append(d)
     return res
 
-## Lints a list of files or directories recursively and returns a summary report dictionary.
-## @param targets: List of file or directory paths to lint.
-## @param cfg: Linter configuration dictionary.
-## @returns Summary dictionary with `files`, `findings`, `errors`, `warnings`, and `infos`.
+## Recursively lints one or more file/directory targets and aggregates a report dictionary.
+##
+## Walks each entry in `targets` in order, skipping any directory or file whose basename matches
+## an element of `cfg["ignorePaths"]`, deduplicating file paths across overlapping targets, and
+## sorting directory entries lexicographically for cross-platform determinism. Precompiles style
+## matchers once for the entire run. If reading a discovered `.krn` file raises an I/O error,
+## an `E000` (`"error"`) diagnostic is appended and counted under `errors` instead of aborting.
+##
+## @param targets: List of `.krn` file paths or directory paths to scan recursively.
+## @param cfg: Effective linter configuration dictionary.
+## @returns Dict with `files` (`int`), `findings` (`list`), `errors`, `warnings`, and `infos` counts.
+## @note Missing paths or non-`.krn` files in `targets` are silently skipped (`files == 0` if none match).
+## @see engine.lint_path, engine.lint_source, config.load_config
+## @example Linting multiple project directories in a single pass
+## ```kirana
+## from config import load_config
+## from engine import lint_paths
+##
+## cfg = load_config("", "src")
+## rep = lint_paths(["src", "tests"], cfg)
+## print("Checked " + str(rep["files"]) + " files, errors=" + str(rep["errors"]))
+## ```
+## @example Deduplicating overlapping targets and serializing to JSON
+## ```kirana
+## from kirana.json import encode as json_encode
+## from config import default_config
+## from engine import lint_paths
+##
+## rep = lint_paths(["src", "src/main.krn"], default_config())
+## payload = json_encode(rep)
+## ```
+## @example Checking severity counts for a custom CI gate
+## ```kirana
+## from config import default_config
+## from engine import lint_paths
+##
+## cfg = default_config()
+## cfg["requireKdoc"] = true
+## rep = lint_paths(["src"], cfg)
+## passed = rep["errors"] == 0 and rep["warnings"] == 0
+## ```
 def lint_paths(targets: list, cfg: dict) -> dict:
     files = []
     seen = {}
@@ -117,9 +199,31 @@ def lint_paths(targets: list, cfg: dict) -> dict:
         "infos": infos
     }
 
-## Lints a file or directory recursively and returns a summary report dictionary.
-## @param target: File or directory path to lint.
-## @param cfg: Linter configuration dictionary.
-## @returns Summary dictionary with `files`, `findings`, `errors`, `warnings`, and `infos`.
+## Convenience wrapper around `lint_paths` for a single file or directory target.
+##
+## Delegates directly to `lint_paths([target], cfg)` and returns the identical summary report
+## structure.
+##
+## @param target: Single `.krn` file path or directory path to lint recursively.
+## @param cfg: Effective linter configuration dictionary.
+## @returns Report dictionary with `files`, `findings`, `errors`, `warnings`, and `infos`.
+## @see engine.lint_paths, engine.lint_source
+## @example Linting a single directory
+## ```kirana
+## from config import default_config
+## from engine import lint_path
+##
+## rep = lint_path("src", default_config())
+## print(rep["errors"])
+## ```
+## @example Linting a single `.krn` file with KDoc checks enabled
+## ```kirana
+## from config import default_config
+## from engine import lint_path
+##
+## cfg = default_config()
+## cfg["requireKdoc"] = true
+## rep = lint_path("src/cli.krn", cfg)
+## ```
 def lint_path(target: str, cfg: dict) -> dict:
     return lint_paths([target], cfg)

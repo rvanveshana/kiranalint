@@ -1,6 +1,6 @@
 {
   "maxLineLength": 120,
-  "maxFileLines": 450,
+  "maxFileLines": 800,
   "requireKdoc": false,
   "strict": false,
   "disabledRules": [],

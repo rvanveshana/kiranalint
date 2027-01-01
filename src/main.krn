@@ -1,5 +1,9 @@
 # kirana: language=en
 ## kiranalint.main — Standalone CLI Entrypoint for KiranaLint (`kiranalint`).
+##
+## Wires together command-line parsing (`cli.parse_cli_args`), configuration discovery
+## (`config.load_config`), recursive lint execution (`engine.lint_paths`), terminal or JSON
+## reporting, and CI exit codes (`0`, `1`, `2`).
 
 from kirana.sys import argv, exit
 from kirana.json import encode as json_encode
@@ -23,7 +27,45 @@ def _print_terminal_report(rep: dict):
     )
     print(summary)
 
-## CLI entry point for `kiranalint [path] [--json] [--strict] [--kdoc] [--config file] [--max-line-length N]`.
+## Executes the `kiranalint` CLI pipeline from process arguments and exits with a status code.
+##
+## Reads arguments via `kirana.sys.argv()`, merges CLI overrides (`--kdoc`, `--strict`,
+## `--max-line-length`) on top of `kiranalint.json`, runs `lint_paths`, and writes either a
+## human-readable terminal report or a single JSON object (when `--json` is active) to stdout.
+##
+## Exit behavior:
+## - Returns normally (process exits `0`) when `--help`/`-h` is passed or when zero errors are
+##   reported (and zero warnings under `--strict` / `"strict": true`).
+## - Calls `exit(1)` when `errors > 0`, or when strict mode is enabled and `warnings > 0`.
+## - Calls `exit(2)` when CLI argument parsing fails, printing the error and usage line first.
+##
+## @returns `none` when `--help` is shown or the lint run passes; otherwise terminates via `exit`.
+## @note `configWarning` is printed in terminal mode and suppressed in `--json` mode to keep stdout valid.
+## @warning Calls `kirana.sys.exit` on failure or bad flags; call `engine.lint_paths` for library use.
+## @see cli.parse_cli_args, config.load_config, engine.lint_paths
+## @example Standard terminal lint run via CLI
+## ```kirana
+## # Run from shell:
+## # kiranalint src/
+## #
+## # Terminal output on a clean repository:
+## # KiranaLint: checked 8 file(s) | 0 error(s), 0 warning(s), 0 info(s)
+## ```
+## @example Enforcing KDoc coverage and strict CI gate
+## ```kirana
+## # Run from shell with --kdoc and --strict across multiple targets:
+## # kiranalint --kdoc --strict src tests
+## #
+## # Exits with code 1 if any error or warning is reported.
+## ```
+## @example Machine-readable JSON output for editors and CI scripts
+## ```kirana
+## # Run from shell:
+## # kiranalint --json --kdoc --max-line-length 100 src/
+## #
+## # Stdout receives a single JSON report object:
+## # {"files": 8, "findings": [...], "errors": 0, "warnings": 0, "infos": 0}
+## ```
 def main():
     opts = parse_cli_args(argv())
     if opts["error"] != "":

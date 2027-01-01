@@ -1,23 +1,85 @@
 # kirana: language=en
 ## kiranalint.diag — Shared Diagnostic, Identifier, and Deterministic Sorting Helpers.
+##
+## Provides pure, allocation-light primitives shared across the CLI, config loader, lexical
+## masker, rule modules, and engine: prefix/suffix checks, UTF-8 BOM stripping, diagnostic
+## record construction, rule activation checks, Unicode-aware identifier scanning, single-pass
+## file-wide identifier frequency counting, and deterministic merge sort for directory traversal.
 
 ## Checks whether `text` begins with `prefix`.
+##
+## Compares codepoint slices without allocating a regex matcher. Returns `true` when `prefix`
+## is empty (`""`) and `false` whenever `text` is shorter than `prefix`.
+##
 ## @param text: Input string to test.
-## @param prefix: Expected leading prefix.
+## @param prefix: Leading substring to match.
 ## @returns `true` if `text` starts with `prefix`, otherwise `false`.
+## @see diag.ends_with
+## @example Matching a KDoc comment marker
+## ```kirana
+## from diag import starts_with
+##
+## is_kdoc = starts_with("## Summary line", "##")
+## # is_kdoc == true
+## ```
+## @example Boundary cases with empty or longer prefixes
+## ```kirana
+## from diag import starts_with
+##
+## a = starts_with("abc", "")       # true
+## b = starts_with("ab", "abcd")    # false
+## ```
 def starts_with(text: str, prefix: str) -> bool:
     return text.length() >= prefix.length() and text[0 : prefix.length()] == prefix
 
 ## Checks whether `text` ends with `suffix`.
+##
+## Compares the trailing slice of `text` against `suffix`. Returns `true` for an empty suffix
+## (`""`) and `false` whenever `text` is shorter than `suffix`.
+##
 ## @param text: Input string to test.
-## @param suffix: Expected trailing suffix.
+## @param suffix: Trailing substring to match.
 ## @returns `true` if `text` ends with `suffix`, otherwise `false`.
+## @see diag.starts_with
+## @example Filtering KiranaLang source filenames
+## ```kirana
+## from diag import ends_with
+##
+## is_krn = ends_with("src/main.krn", ".krn")
+## # is_krn == true
+## ```
+## @example Boundary cases with short strings and empty suffix
+## ```kirana
+## from diag import ends_with
+##
+## a = ends_with(".kr", ".krn")   # false
+## b = ends_with("file", "")      # true
+## ```
 def ends_with(text: str, suffix: str) -> bool:
     return text.length() >= suffix.length() and text[text.length() - suffix.length() : text.length()] == suffix
 
-## Removes a leading UTF-8 BOM (U+FEFF) from `text` if present.
-## @param text: Raw source text or first line.
-## @returns Text without any leading UTF-8 BOM codepoint.
+## Removes a single leading UTF-8 BOM (`U+FEFF`, codepoint `65279`) from `text` if present.
+##
+## Inspects only the first Unicode scalar value of `text`, returning `text` unchanged when empty
+## or when the first codepoint is not `U+FEFF`. Used by both `config.load_config` and
+## `engine.lint_source` so files saved with Windows BOM headers parse cleanly.
+##
+## @param text: Raw file text or first source line.
+## @returns Text with any leading `U+FEFF` codepoint removed.
+## @example Stripping a BOM from a Windows-encoded source file
+## ```kirana
+## from diag import strip_bom
+##
+## clean = strip_bom("\ufeff# kirana: language=en")
+## # clean == "# kirana: language=en"
+## ```
+## @example Passing plain UTF-8 or empty text unchanged
+## ```kirana
+## from diag import strip_bom
+##
+## a = strip_bom("x = 1")   # "x = 1"
+## b = strip_bom("")        # ""
+## ```
 def strip_bom(text: str) -> str:
     if text.length() == 0:
         return text
@@ -28,14 +90,36 @@ def strip_bom(text: str) -> str:
     return text
 
 ## Constructs a standardized KiranaLint diagnostic dictionary.
-## @param file: Source file path.
-## @param line: 1-based line number.
-## @param col: 1-based column number.
-## @param code: Rule identifier (e.g. `"E003"`, `"W002"`, `"D001"`).
-## @param severity: Diagnostic severity (`"error"`, `"warning"`, or `"info"`).
-## @param msg: Human-readable problem description.
-## @param hint: Actionable remediation suggestion.
-## @returns Diagnostic dictionary ready for terminal or JSON reporting.
+##
+## Every rule in `rules_correctness`, `rules_style`, and `engine` emits findings using this
+## schema so terminal formatting (`main._print_terminal_report`) and `--json` serialization
+## share one contract.
+##
+## @param file: Source file path displayed to the user.
+## @param line: 1-based line number where the issue occurs.
+## @param col: 1-based column number where the issue starts.
+## @param code: Rule identifier such as `"E000"`, `"E003"`, `"W002"`, or `"D001"`.
+## @param severity: Diagnostic severity string (`"error"`, `"warning"`, or `"info"`).
+## @param msg: Concise human-readable description of the violation.
+## @param hint: Actionable remediation guidance (may be `""` when no hint applies).
+## @returns Diagnostic dictionary with keys `file`, `line`, `col`, `code`, `severity`, `msg`, and `hint`.
+## @see engine.lint_source
+## @example Building a rule diagnostic with an actionable hint
+## ```kirana
+## from diag import make_diag
+##
+## d = make_diag(
+##     "src/app.krn", 12, 5, "E003", "error",
+##     "Variable 'list' shadows a built-in function or type",
+##     "Rename the variable to avoid breaking built-in calls in this scope."
+## )
+## ```
+## @example Building an engine-level read error with an empty hint
+## ```kirana
+## from diag import make_diag
+##
+## d = make_diag("src/missing.krn", 1, 1, "E000", "error", "Read failed: not found", "")
+## ```
 def make_diag(file: str, line: int, col: int, code: str, severity: str, msg: str, hint: str) -> dict:
     return {
         "file": file,
@@ -47,17 +131,59 @@ def make_diag(file: str, line: int, col: int, code: str, severity: str, msg: str
         "hint": hint
     }
 
-## Checks whether a rule `code` is active under `cfg`.
-## @param cfg: Effective linter configuration dictionary.
-## @param code: Rule identifier to check.
-## @returns `true` if the rule is not listed in `cfg["disabledRules"]`.
+## Checks whether a rule `code` is active under configuration `cfg`.
+##
+## Performs an `O(1)` membership check against `cfg["disabledRules"]`. Note that `D001` also
+## requires `cfg["requireKdoc"]` to be `true`, which is checked separately in `rules_style`.
+##
+## @param cfg: Effective linter configuration dictionary containing `"disabledRules"`.
+## @param code: Rule code string such as `"E001"`, `"W003"`, or `"D002"`.
+## @returns `true` if `code` is not present in `cfg["disabledRules"]`, otherwise `false`.
+## @see config.default_config
+## @example Checking an enabled rule under default configuration
+## ```kirana
+## from config import default_config
+## from diag import rule_enabled
+##
+## cfg = default_config()
+## active = rule_enabled(cfg, "E003")   # true
+## ```
+## @example Checking a rule disabled via configuration
+## ```kirana
+## from config import default_config
+## from diag import rule_enabled
+##
+## cfg = default_config()
+## cfg["disabledRules"]["W003"] = true
+## active = rule_enabled(cfg, "W003")   # false
+## ```
 def rule_enabled(cfg: dict, code: str) -> bool:
     dis = cfg["disabledRules"]
     return not dis.contains(code)
 
-## Counts leading ASCII space characters on `line`.
-## @param line: Source line string.
-## @returns Number of leading space characters.
+## Counts leading ASCII space (`" "`) characters at the start of `line`.
+##
+## Stops at the first non-space character (including tabs `\t`), returning `0` for empty or
+## unindented lines. Used by `rules_correctness` to track `for` loop nesting (`E004`) and
+## `except` block indentation (`E002`).
+##
+## @param line: Single source line string.
+## @returns Number of leading ASCII space characters (`>= 0`).
+## @example Measuring block indentation levels
+## ```kirana
+## from diag import indent_len
+##
+## n0 = indent_len("for x in xs:")       # 0
+## n4 = indent_len("    return x")       # 4
+## n8 = indent_len("        pass")       # 8
+## ```
+## @example Handling empty lines and tab-indented lines
+## ```kirana
+## from diag import indent_len
+##
+## a = indent_len("")            # 0
+## b = indent_len("\treturn 1")  # 0 (tabs are not ASCII spaces)
+## ```
 def indent_len(line: str) -> int:
     i = 0
     n = line.length()
@@ -65,21 +191,77 @@ def indent_len(line: str) -> int:
         i = i + 1
     return i
 
-## Returns `true` if Unicode codepoint `cp` can start a KiranaLang identifier.
-## @param cp: Unicode scalar value.
-## @returns `true` for ASCII letters, `_`, or non-ASCII Unicode letters (`>= 0x80`).
+## Returns `true` if Unicode codepoint `cp` can begin a KiranaLang identifier.
+##
+## Accepts ASCII uppercase (`A`–`Z`, 65–90), ASCII lowercase (`a`–`z`, 97–122), underscore
+## (`_`, 95), and any non-ASCII Unicode codepoint (`>= 128`) so Kannada (`knu`) identifiers are
+## recognized alongside Latin names.
+##
+## @param cp: Unicode scalar value (integer codepoint).
+## @returns `true` when `cp` is a valid identifier start character, otherwise `false`.
+## @see diag.is_ident_char, diag.extract_idents
+## @example Testing ASCII, digit, and Kannada Unicode codepoints
+## ```kirana
+## from diag import is_ident_start
+##
+## a = is_ident_start(95)     # true  ('_')
+## b = is_ident_start(48)     # false ('0' cannot start an identifier)
+## c = is_ident_start(3205)   # true  (Kannada letter 'ಅ')
+## ```
+## @example Guarding against punctuation tokens
+## ```kirana
+## from diag import is_ident_start
+##
+## is_dot = is_ident_start(46)   # false ('.')
+## ```
 def is_ident_start(cp: int) -> bool:
     return (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122) or cp == 95 or cp >= 128
 
-## Returns `true` if Unicode codepoint `cp` can continue a KiranaLang identifier.
-## @param cp: Unicode scalar value.
-## @returns `true` for identifier start codepoints or ASCII digits `0-9`.
+## Returns `true` if Unicode codepoint `cp` can appear after the first character of an identifier.
+##
+## Extends `is_ident_start(cp)` with ASCII decimal digits `0`–`9` (codepoints 48–57).
+##
+## @param cp: Unicode scalar value (integer codepoint).
+## @returns `true` for any identifier start codepoint or ASCII digit, otherwise `false`.
+## @see diag.is_ident_start, diag.extract_idents
+## @example Checking identifier continuation characters
+## ```kirana
+## from diag import is_ident_char
+##
+## ok_digit = is_ident_char(50)    # true  ('2')
+## ok_under = is_ident_char(95)    # true  ('_')
+## no_space = is_ident_char(32)    # false (' ')
+## ```
+## @example Scanning token boundaries
+## ```kirana
+## from diag import is_ident_char
+##
+## no_paren = is_ident_char(40)    # false ('(')
+## ```
 def is_ident_char(cp: int) -> bool:
     return is_ident_start(cp) or (cp >= 48 and cp <= 57)
 
-## Checks whether `name` consists solely of ASCII codepoints (`< 128`).
+## Checks whether `name` is non-empty and consists exclusively of ASCII codepoints (`< 128`).
+##
+## Used by `W005` in `rules_style` so ASCII `PascalCase` and `snake_case` naming rules only
+## evaluate Latin identifiers and never emit false warnings on Kannada Unicode (`knu`) names.
+##
 ## @param name: Identifier string to inspect.
-## @returns `true` when `name` is non-empty and purely ASCII.
+## @returns `true` if `name` has length >= 1 and every codepoint is `< 128`, otherwise `false`.
+## @example Distinguishing Latin and Kannada Unicode identifiers
+## ```kirana
+## from diag import is_latin_ident
+##
+## a = is_latin_ident("UserService")   # true
+## b = is_latin_ident("ಗಣಕ")            # false
+## ```
+## @example Handling empty strings and mixed scripts
+## ```kirana
+## from diag import is_latin_ident
+##
+## a = is_latin_ident("")              # false
+## b = is_latin_ident("calc_ಅ")        # false
+## ```
 def is_latin_ident(name: str) -> bool:
     if name.length() == 0:
         return false
@@ -89,8 +271,28 @@ def is_latin_ident(name: str) -> bool:
     return true
 
 ## Extracts all identifier tokens from `text` in left-to-right order.
-## @param text: Single source line or expression fragment (typically masked).
-## @returns List of identifier strings supporting ASCII and Unicode scripts.
+##
+## Scans `text` in a single linear pass using `is_ident_start` and `is_ident_char`. Supports
+## both ASCII and non-ASCII Unicode (Kannada `knu`) identifiers. Typically called on masked
+## lines so words inside strings or comments are excluded.
+##
+## @param text: Single source line or expression fragment (usually masked via `lang.mask_lines`).
+## @returns List of identifier strings in appearance order (may contain duplicates).
+## @see diag.count_file_idents
+## @example Extracting identifiers from an English expression
+## ```kirana
+## from diag import extract_idents
+##
+## toks = extract_idents("total = sqrt(a * a + b * b)")
+## # ["total", "sqrt", "a", "a", "b", "b"]
+## ```
+## @example Extracting Kannada Unicode identifiers and ignoring numeric literals
+## ```kirana
+## from diag import extract_idents
+##
+## toks = extract_idents("ಫಲ = ವರ್ಗಮೂಲ(ಅ) + 42")
+## # ["ಫಲ", "ವರ್ಗಮೂಲ", "ಅ"]
+## ```
 def extract_idents(text: str) -> list:
     out = []
     start = -1
@@ -108,10 +310,31 @@ def extract_idents(text: str) -> list:
         out.append(text[start : idx])
     return out
 
-## Counts identifier frequencies across `masked_lines` in a single linear pass.
-## @param masked_lines: String- and comment-masked source lines.
-## @param skip_lines: Dictionary mapping 0-based line indices to `true` to exclude.
-## @returns Dictionary mapping each identifier string to its occurrence count.
+## Counts identifier occurrences across `masked_lines` in a single linear pass.
+##
+## Skips any 0-based line index present in `skip_lines` (used by `E005` to exclude `from ...
+## import ...` lines themselves from usage counts so an imported symbol does not count its own
+## import statement as a use).
+##
+## @param masked_lines: String- and comment-masked source lines from `lang.mask_lines`.
+## @param skip_lines: Dictionary mapping 0-based line indices to `true` for lines to exclude.
+## @returns Dictionary mapping each encountered identifier string to its integer frequency (`>= 1`).
+## @see diag.extract_idents, rules_correctness.check_correctness
+## @example Counting identifier usage while excluding import lines
+## ```kirana
+## from diag import count_file_idents
+##
+## mlines = ["from kirana.math import sqrt, sin", "y = sqrt(9)"]
+## counts = count_file_idents(mlines, {0: true})
+## # counts.contains("sqrt") == true, counts.contains("sin") == false
+## ```
+## @example Counting all lines when `skip_lines` is empty
+## ```kirana
+## from diag import count_file_idents
+##
+## counts = count_file_idents(["x = 1", "y = x + x"], {})
+## # counts["x"] == 3, counts["y"] == 1
+## ```
 def count_file_idents(masked_lines: list, skip_lines: dict) -> dict:
     counts = {}
     i = 0
@@ -126,10 +349,30 @@ def count_file_idents(masked_lines: list, skip_lines: dict) -> dict:
         i = i + 1
     return counts
 
-## Compares two strings lexicographically by Unicode codepoint.
-## @param a: First string.
-## @param b: Second string.
-## @returns `-1` if `a < b`, `1` if `a > b`, or `0` if equal.
+## Compares two strings lexicographically by Unicode codepoint order.
+##
+## Iterates codepoint-by-codepoint up to the shorter string's length; if one string is a prefix
+## of the other, the shorter string orders first. Provides a deterministic comparator for
+## `sort_strings` independent of OS locale settings.
+##
+## @param a: First string to compare.
+## @param b: Second string to compare.
+## @returns `-1` if `a < b`, `1` if `a > b`, or `0` when `a == b`.
+## @see diag.sort_strings
+## @example Comparing filenames lexicographically
+## ```kirana
+## from diag import compare_str
+##
+## c1 = compare_str("cli.krn", "config.krn")   # -1
+## c2 = compare_str("main.krn", "main.krn")    # 0
+## c3 = compare_str("lang.krn", "diag.krn")    # 1
+## ```
+## @example Comparing prefix strings of different lengths
+## ```kirana
+## from diag import compare_str
+##
+## c = compare_str("app", "app_test")   # -1
+## ```
 def compare_str(a: str, b: str) -> int:
     ca = []
     for cp in a:
@@ -174,9 +417,31 @@ def _merge_sorted(left: list, right: list) -> list:
         j = j + 1
     return out
 
-## Returns a deterministically sorted copy of string list `items`.
+## Returns a new deterministically sorted list of strings using stable merge sort.
+##
+## Orders elements by Unicode codepoint via `compare_str` in `O(n log n)` worst-case time
+## without mutating the input list. Used by `engine._collect_krn_files` so recursive directory
+## traversal produces identical finding order across Windows, Linux, and macOS.
+##
 ## @param items: List of strings to sort.
-## @returns New list ordered lexicographically by Unicode codepoint.
+## @returns New list containing the elements of `items` sorted lexicographically.
+## @see diag.compare_str, engine.lint_paths
+## @example Sorting directory entries deterministically
+## ```kirana
+## from diag import sort_strings
+##
+## ordered = sort_strings(["main.krn", "cli.krn", "config.krn"])
+## # ["cli.krn", "config.krn", "main.krn"]
+## ```
+## @example Handling empty and single-element lists without mutating input
+## ```kirana
+## from diag import sort_strings
+##
+## orig = ["only.krn"]
+## copy = sort_strings(orig)
+## empty = sort_strings([])
+## # copy == ["only.krn"], empty == []
+## ```
 def sort_strings(items: list) -> list:
     n = items.length()
     if n <= 1:

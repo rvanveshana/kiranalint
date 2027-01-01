@@ -132,6 +132,26 @@ def _t_w001_w002_w003_w004_w005_style_rules():
     assert_false(_has_code(lint_source("ok3.krn", "# kirana: language=en\na = 1\nb = 2\n", cfg_small), "W004"))
     assert_true(_has_code(lint_source("big.krn", "# kirana: language=en\na = 1\nb = 2\nc = 3\n", cfg_small), "W004"))
 
+    # W004 counts non-KDoc lines only: rich ## KDoc blocks do not trigger W004
+    kdoc_heavy = (
+        "# kirana: language=en\n"
+        + "## Summary line 1.\n"
+        + "## Detailed explanation line 2.\n"
+        + "## @param x: Input value.\n"
+        + "## @returns Doubled value.\n"
+        + "## @example Basic call\n"
+        + "## ```kirana\n"
+        + "## double_val(2)\n"
+        + "## ```\n"
+        + "def double_val(x: int) -> int:\n"
+        + "    return x * 2\n"
+    )
+    assert_false(_has_code(lint_source("doc_heavy.krn", kdoc_heavy, cfg_small), "W004"))
+
+    # Genuine code bloat exceeding maxFileLines still triggers W004 even with KDocs
+    kdoc_plus_bloat = kdoc_heavy + "y = double_val(3)\n"
+    assert_true(_has_code(lint_source("doc_bloat.krn", kdoc_plus_bloat, cfg_small), "W004"))
+
     # Literal UTF-8 BOM (U+FEFF) + CRLF on valid header passes W001
     bom_valid = "﻿" + "# kirana: language=en\r\nx = 1\r\n"
     assert_eq(lint_source("bom.krn", bom_valid, cfg).length(), 0)

@@ -1,10 +1,30 @@
 # kirana: language=en
 ## kiranalint.cli — Command-Line Argument Parser & Usage Text for KiranaLint.
+##
+## Parses positional target paths and long/short flags from `kirana.sys.argv()` without
+## external dependencies. Unknown flags, missing flag arguments, and non-positive integers for
+## `--max-line-length` are surfaced in the returned dictionary's `error` field rather than
+## terminating the process directly, allowing callers and tests to handle errors cleanly.
 
 from diag import starts_with
 
-## Returns the formatted CLI usage string.
-## @returns Single-line CLI usage syntax description.
+## Returns the single-line CLI usage syntax displayed on `--help` and argument errors.
+##
+## @returns Formatted usage string listing positional paths and all supported flags.
+## @see cli.parse_cli_args
+## @example Displaying CLI usage in a wrapper script
+## ```kirana
+## from cli import usage_text
+##
+## print(usage_text())
+## ```
+## @example Checking that usage text mentions a specific flag
+## ```kirana
+## from cli import usage_text
+##
+## text = usage_text()
+## has_kdoc = text.find("--kdoc") >= 0
+## ```
 def usage_text() -> str:
     return (
         "Usage: kiranalint [path ...] [--json] [--strict] [--kdoc] "
@@ -23,9 +43,46 @@ def _parse_positive_int(raw: str) -> int:
     except err:
         return -1
 
-## Parses raw CLI argument list `args` (starting at index 0) into options.
-## @param args: List of CLI arguments returned by `kirana.sys.argv()`.
-## @returns Options dictionary containing parsed flags, `target`, `targets`, `show_help`, and `error`.
+## Parses raw CLI arguments into a normalized options dictionary.
+##
+## Scans `args` starting at index `0` (matching `kirana.sys.argv()` semantics in KiranaLang,
+## which contains only user arguments and not the executable name). Flags may appear before,
+## between, or after positional path arguments. Both space-separated (`--config path`) and
+## equals-separated (`--config=path`) forms are accepted for `--config` and `--max-line-length`.
+##
+## When no positional targets are supplied, `targets` defaults to `["."]` and `target` is `"."`.
+## Parsing stops immediately on the first invalid or unknown flag and populates `opts["error"]`.
+##
+## @param args: List of CLI argument strings, typically returned by `kirana.sys.argv()`.
+## @returns Options dict containing parsed flags, `target`, `targets`, `show_help`, and `error`.
+## @note Empty entries in `args` are skipped; `target` is `targets[0]` and guides `config.load_config`.
+## @see cli.usage_text, config.load_config
+## @example Parsing flags mixed with multiple target directories
+## ```kirana
+## from cli import parse_cli_args
+##
+## opts = parse_cli_args(["--kdoc", "--strict", "src", "tests"])
+## # opts["error"] == ""
+## # opts["req_kdoc"] == true, opts["strict"] == true
+## # opts["targets"] == ["src", "tests"], opts["target"] == "src"
+## ```
+## @example Using equals-style option syntax and defaults
+## ```kirana
+## from cli import parse_cli_args
+##
+## opts = parse_cli_args(["--max-line-length=100", "--config=ci/lint.json"])
+## # opts["max_line_length"] == 100
+## # opts["cfg_path"] == "ci/lint.json"
+## # opts["targets"] == ["."]
+## ```
+## @example Handling invalid flags or malformed integer values
+## ```kirana
+## from cli import parse_cli_args
+##
+## bad = parse_cli_args(["--max-line-length", "0", "src"])
+## if bad["error"] != "":
+##     print("Parse failed: " + bad["error"])
+## ```
 def parse_cli_args(args: list) -> dict:
     opts = {
         "target": ".",
