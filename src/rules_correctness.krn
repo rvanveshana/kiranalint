@@ -1,5 +1,12 @@
 # kirana: language=en
 ## kiranalint.rules_correctness — KEP-001 Correctness & Safety Rules (`E001`–`E005`).
+##
+## Implements AST-free static analysis over string- and comment-masked lines for:
+## - `E001`: Direct calls to internal `__kirana_*(` runtime intrinsics outside `lib/kirana/`.
+## - `E002`: Silent `except: pass` (and `kn`/`knu` equivalents) swallowing runtime errors.
+## - `E003`: Assignments shadowing language built-in types or functions.
+## - `E004`: Loop-variable capture by reference inside a `lambda` (including nested loops).
+## - `E005`: Unused symbols in single-line or multi-line `from ... import ...` clauses.
 
 from diag import count_file_idents, ends_with, extract_idents, indent_len
 from diag import is_ident_char, is_ident_start, make_diag, rule_enabled, starts_with
@@ -236,13 +243,57 @@ def _collect_from_imports(masked: list, profile: dict) -> dict:
         i = i + 1
     return {"lines": import_lines, "imports": imports}
 
-## Runs KEP-001 correctness checks (`E001`–`E005`) against a single Kirana source file.
-## @param path: Source file path for diagnostic reporting.
-## @param lines: Pre-split lines of the source file.
-## @param cfg: Loaded linter configuration dictionary.
-## @param masked: Optional pre-masked lines from `mask_lines(lines)`.
-## @param profile: Optional language profile dictionary from `lang_profile(...)`.
-## @returns List of diagnostic finding dictionaries.
+## Runs KEP-001 correctness and safety rules (`E001`–`E005`) against a single source file.
+##
+## Evaluates all enabled correctness rules over masked lines so string literals and `#` comments
+## never trigger false positives:
+## - `E001` (`warning`): flags every `__kirana_*(` call unless `path` is under `lib/kirana/`.
+## - `E002` (`warning`): flags `except:` / `tappu:` / `ತಪ್ಪು:` followed by indented `pass` / `bidu` / `ಬಿಡು`.
+## - `E003` (`error`): flags assignments (`=`, excluding `==`) shadowing a language built-in.
+## - `E004` (`error`): tracks nested `for` / `prati` / `ಪ್ರತಿ` scopes by indentation and flags
+##   `lambda` expressions that reference an active loop variable without rebinding it as a parameter.
+## - `E005` (`warning`): parses single- and multi-line `from ... import ...` clauses (respecting
+##   `as` aliases, skipping `*` and `_`-prefixed names) and checks a single-pass identifier count.
+##
+## @param path: Display file path for diagnostics and `lib/kirana/` `E001` stdlib exemption checks.
+## @param lines: Pre-split raw lines of the source file; returns `[]` immediately when empty.
+## @param cfg: Effective linter configuration dictionary controlling `disabledRules`.
+## @param masked: Optional pre-masked lines from `mask_lines(lines)`; computed on demand if `none`.
+## @param profile: Optional language profile from `lang_profile(...)`; derived from line 1 if `none`.
+## @returns List of diagnostic finding dictionaries (`E005` findings first, then line-ordered `E001`–`E004`).
+## @note Inline `# kiranalint: ignore` suppressions are applied by `engine.lint_source`, not by this function.
+## @see engine.lint_source, rules_style.check_style_and_kdoc, lang.mask_lines
+## @example Running correctness checks directly on pre-split lines
+## ```kirana
+## from config import default_config
+## from rules_correctness import check_correctness
+##
+## lines = ["# kirana: language=en", "int = 5", "print(int)"]
+## diags = check_correctness("demo.krn", lines, default_config())
+## # diags[0]["code"] == "E003"
+## ```
+## @example Passing precomputed `masked` lines and language `profile`
+## ```kirana
+## from config import default_config
+## from lang import lang_profile, mask_lines, parse_language_header
+## from rules_correctness import check_correctness
+##
+## lines = ["# kirana: language=kn", "sankhye = 10"]
+## prof = lang_profile(parse_language_header(lines))
+## diags = check_correctness("kn.krn", lines, default_config(), mask_lines(lines), prof)
+## # diags[0]["code"] == "E003"
+## ```
+## @example Disabling a specific correctness rule via `cfg["disabledRules"]`
+## ```kirana
+## from config import default_config
+## from rules_correctness import check_correctness
+##
+## cfg = default_config()
+## cfg["disabledRules"]["E001"] = true
+## lines = ["# kirana: language=en", "x = __kirana_read_text('a.txt')"]
+## diags = check_correctness("app.krn", lines, cfg)
+## # diags.length() == 0
+## ```
 def check_correctness(path: str, lines: list, cfg: dict, masked = none, profile = none) -> list:
     out = []
     n = lines.length()

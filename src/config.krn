@@ -1,12 +1,41 @@
 # kirana: language=en
-## kiranalint.config — Configuration Loader for `kiranalint.json`.
+## kiranalint.config — Configuration Loader and Defaults for `kiranalint.json`.
+##
+## Provides baseline KEP-001/KEP-002 settings via `default_config()` and merges project-level
+## `kiranalint.json` overrides via `load_config()`. Missing auto-discovered files silently fall
+## back to defaults, whereas missing explicit paths or malformed JSON populate `configWarning`
+## so linting can still proceed without crashing.
 
 from kirana.path import dirname, exists, is_dir, path_join, read_text
 from kirana.json import decode as json_decode
 from diag import strip_bom
 
-## Returns the default KEP-001 / KEP-002 linter configuration dictionary.
-## @returns Config dictionary with line limits, strictness, KDoc toggle, and ignore rules.
+## Returns a fresh dictionary containing the default KEP-001 and KEP-002 linter settings.
+##
+## Each call constructs a new dictionary and nested collections (`disabledRules`, `ignorePaths`),
+## so callers can safely mutate the returned configuration for a single lint run or test case
+## without affecting subsequent calls.
+##
+## @returns Default config dict with line limits, `requireKdoc`, `strict`, `disabledRules`, and `ignorePaths`.
+## @note `disabledRules` is stored as a lookup dict (`{"W003": true}`) even though JSON uses an array.
+## @see config.load_config, diag.rule_enabled
+## @example Starting from defaults for an in-memory lint check
+## ```kirana
+## from config import default_config
+## from engine import lint_source
+##
+## cfg = default_config()
+## findings = lint_source("app.krn", "# kirana: language=en\nx = 1\n", cfg)
+## ```
+## @example Customizing defaults for strict KDoc validation in tests
+## ```kirana
+## from config import default_config
+##
+## cfg = default_config()
+## cfg["requireKdoc"] = true
+## cfg["maxLineLength"] = 100
+## cfg["disabledRules"]["W003"] = true
+## ```
 def default_config() -> dict:
     return {
         "maxLineLength": 120,
@@ -32,10 +61,46 @@ def _resolve_config_path(config_path: str, target_root: str) -> str:
         return "kiranalint.json"
     return ""
 
-## Loads `kiranalint.json` from `config_path` (or target directory/project root) onto defaults.
-## @param config_path: Explicit path to a JSON config file, or `""` for auto-discovery.
-## @param target_root: File or directory path being linted.
-## @returns Effective configuration dictionary (any parse warning stored in `configWarning`).
+## Loads and merges `kiranalint.json` onto `default_config()`.
+##
+## Configuration resolution follows three steps:
+## 1. If `config_path` is non-empty, read that exact file (recording a warning in `configWarning`
+##    if it does not exist).
+## 2. Otherwise, check `<target_dir>/kiranalint.json`, where `<target_dir>` is `target_root` when
+##    it is a directory or `dirname(target_root)` when it is a file.
+## 3. If still not found, check `kiranalint.json` in the current working directory.
+##
+## Leading UTF-8 BOM characters and any bytes preceding the opening `{` are stripped before JSON
+## decoding. Any keys omitted from the JSON file keep their `default_config()` values.
+##
+## @param config_path: Explicit path to a JSON config file, or `""` to enable auto-discovery.
+## @param target_root: File or directory path being linted; used to locate a nearby `kiranalint.json`.
+## @returns Effective configuration dictionary with any I/O or JSON parse issue recorded in `configWarning`.
+## @note Setting `ignorePaths` in JSON replaces the default ignore list instead of appending to it.
+## @see config.default_config
+## @example Auto-discovering `kiranalint.json` for a target directory
+## ```kirana
+## from config import load_config
+##
+## cfg = load_config("", "src")
+## print(cfg["maxLineLength"])
+## ```
+## @example Loading an explicit configuration file for CI
+## ```kirana
+## from config import load_config
+##
+## cfg = load_config("configs/strict-lint.json", "src")
+## if cfg["configWarning"] != "":
+##     print(cfg["configWarning"])
+## ```
+## @example Graceful fallback when an explicit config file is missing
+## ```kirana
+## from config import load_config
+##
+## cfg = load_config("does-not-exist.json", ".")
+## # cfg still holds all default_config() values
+## # cfg["configWarning"] contains "KiranaLint config warning: file not found: ..."
+## ```
 def load_config(config_path: str, target_root: str) -> dict:
     cfg = default_config()
     chosen = _resolve_config_path(config_path, target_root)

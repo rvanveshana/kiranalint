@@ -1,18 +1,56 @@
 # kirana: language=en
 ## kiranalint.rules_style — KEP-001 Style Rules (`W001`–`W005`) & KEP-002 KDoc Validation (`D001`–`D002`).
+##
+## Checks line-1 language directives (`W001`), 4-space indentation without tabs (`W002`),
+## per-line length limits (`W003`), non-KDoc file line budgets (`W004`), Latin naming
+## conventions (`W005`), public API `##` KDoc coverage (`D001`), and KDoc `@param` signature
+## consistency (`D002`) across English (`en`), Kanglish (`kn`), and Kannada Unicode (`knu`).
 
 from kirana.regex import compile
 from diag import is_ident_char, is_ident_start, is_latin_ident
 from diag import make_diag, rule_enabled, starts_with
 from lang import lang_profile, mask_lines, parse_language_header
 
-## Precompiles reusable style regex matchers once per lint run.
-## @returns Dictionary containing precompiled `pascal` and `snake` regex patterns.
+## Precompiles reusable PikeVM regex matchers for `W005` naming checks.
+##
+## Compiling these patterns once at the start of a multi-file lint run (`engine.lint_paths`)
+## avoids redundant regex compilation per file. Both patterns run on `kirana.regex`'s linear-time
+## NFA engine:
+## - `pascal`: `^_?[A-Z][a-zA-Z0-9]*$` for classes (`class` / `roopa`).
+## - `snake`: `^_?_?[a-z][a-z0-9_]*_?_?$` for non-dunder functions (`def` / `kriya`).
+##
+## @returns Dictionary containing precompiled `"pascal"` and `"snake"` `Regex` objects.
+## @see rules_style.check_style_and_kdoc, engine.lint_paths
+## @example Creating matchers once for batch linting
+## ```kirana
+## from config import default_config
+## from engine import lint_source
+## from rules_style import create_style_matchers
+##
+## matchers = create_style_matchers()
+## cfg = default_config()
+## diags = lint_source("app.krn", "# kirana: language=en\nclass MyApp:\n    pass\n", cfg, matchers)
+## ```
+## @example Testing identifiers directly against the compiled patterns
+## ```kirana
+## from rules_style import create_style_matchers
+##
+## m = create_style_matchers()
+## ok_cls = m["pascal"].match("UserService", 0) != none
+## bad_fn = m["snake"].match("ComputeSum", 0) == none
+## ```
 def create_style_matchers() -> dict:
     return {
         "pascal": compile(r"^_?[A-Z][a-zA-Z0-9]*$"),
         "snake": compile(r"^_?_?[a-z][a-z0-9_]*_?_?$")
     }
+
+def _count_non_kdoc_lines(lines: list) -> int:
+    total = 0
+    for ln in lines:
+        if not starts_with(ln.strip(), "##"):
+            total = total + 1
+    return total
 
 def _paren_delta_rev(text: str) -> int:
     delta = 0
@@ -189,15 +227,66 @@ def _parse_sig_params(sig_args: str) -> dict:
             out[tok] = true
     return out
 
-## Runs KEP-001 style & KEP-002 KDoc rules (`W001`–`W005`, `D001`–`D002`) on a file.
-## @param path: Source file path.
-## @param lines: Pre-split lines of the source file.
-## @param cfg: Linter configuration dictionary.
-## @param masked: Optional pre-masked lines from `mask_lines(lines)`.
-## @param profile: Optional language profile dictionary from `lang_profile(...)`.
-## @param lang_header: Optional parsed language header string (`"en"`, `"kn"`, `"knu"`, or `""`).
-## @param matchers: Optional precompiled style regex matchers from `create_style_matchers()`.
+## Runs KEP-001 style rules (`W001`–`W005`) and KEP-002 KDoc rules (`D001`–`D002`) on a file.
+##
+## Checks file-level and line-level conventions using both raw lines (for `W001`, `W003`, `W004`,
+## and `##` KDoc comments) and masked lines (for `W002` tabs, `W005` declarations, and `D002`
+## signatures):
+## - `W001` (`warning`): requires `# kirana: language=en|kn|knu` on line 1.
+## - `W002` (`error`): forbids literal `\t` characters outside strings and comments.
+## - `W003` (`info`): flags raw lines longer than `cfg["maxLineLength"]`.
+## - `W004` (`warning`): flags files whose non-KDoc line count (lines whose trimmed text does not
+##   start with `##`) exceeds `cfg["maxFileLines"]`, so detailed KDoc blocks never trigger bloat warnings.
+## - `W005` (`warning`): enforces `PascalCase` on Latin classes and `snake_case` on non-dunder Latin functions.
+## - `D001` (`info`): when `cfg["requireKdoc"]` is `true`, requires `##` KDoc above public classes/functions.
+## - `D002` (`error`): always active unless disabled; validates every `## @param <name>:` against
+##   the single- or multi-line function signature (walking past `@decorator` lines).
+##
+## @param path: Source file path reported in emitted diagnostics.
+## @param lines: Pre-split raw source lines; returns `[]` immediately when empty.
+## @param cfg: Effective linter configuration dictionary.
+## @param masked: Optional pre-masked lines from `mask_lines(lines)`; computed if `none`.
+## @param profile: Optional language profile from `lang_profile(...)`; derived if `none`.
+## @param lang_header: Optional parsed line-1 language string (`"en"`, `"kn"`, `"knu"`, or `""`); parsed if `none`.
+## @param matchers: Optional precompiled regex dict from `create_style_matchers()`; compiled if `none`.
 ## @returns List of diagnostic finding dictionaries.
+## @note Inline `# kiranalint: ignore` suppressions are applied afterward by `engine.lint_source`.
+## @see rules_style.create_style_matchers, engine.lint_source, rules_correctness.check_correctness
+## @example Checking style and KDoc coverage with `--kdoc` equivalent config
+## ```kirana
+## from config import default_config
+## from rules_style import check_style_and_kdoc
+##
+## cfg = default_config()
+## cfg["requireKdoc"] = true
+## lines = ["# kirana: language=en", "def greet(name: str) -> str:", "    return name"]
+## diags = check_style_and_kdoc("greet.krn", lines, cfg)
+## # diags[0]["code"] == "D001"
+## ```
+## @example Catching a stale KDoc parameter tag (`D002`) even when `requireKdoc` is `false`
+## ```kirana
+## from config import default_config
+## from rules_style import check_style_and_kdoc
+##
+## lines = [
+##     "# kirana: language=en",
+##     "## Greets a user.",
+##     "## @param old_name: Renamed parameter.",
+##     "def greet(user_name: str) -> str:",
+##     "    return user_name"
+## ]
+## diags = check_style_and_kdoc("greet.krn", lines, default_config())
+## # diags[0]["code"] == "D002" and diags[0]["severity"] == "error"
+## ```
+## @example Skipping `W005` automatically for Kannada Unicode (`knu`) identifiers
+## ```kirana
+## from config import default_config
+## from rules_style import check_style_and_kdoc
+##
+## lines = ["# kirana: language=knu", "ಕ್ರಿಯೆ ಲೆಕ್ಕ(ಅ):", "    ಕೊಡು ಅ"]
+## diags = check_style_and_kdoc("calc.krn", lines, default_config())
+## # diags.length() == 0
+## ```
 def check_style_and_kdoc(
     path: str,
     lines: list,
@@ -227,12 +316,14 @@ def check_style_and_kdoc(
         ))
 
     max_lines = int(cfg["maxFileLines"])
-    if rule_enabled(cfg, "W004") and n > max_lines:
-        out.append(make_diag(
-            path, n, 1, "W004", "warning",
-            "File has " + str(n) + " lines (KEP-001 limit: " + str(max_lines) + ")",
-            "Split cohesive responsibilities into smaller modules."
-        ))
+    if rule_enabled(cfg, "W004"):
+        code_lines = _count_non_kdoc_lines(lines)
+        if code_lines > max_lines:
+            out.append(make_diag(
+                path, n, 1, "W004", "warning",
+                "File has " + str(code_lines) + " non-KDoc lines (KEP-001 limit: " + str(max_lines) + ")",
+                "Split cohesive responsibilities into smaller modules."
+            ))
 
     kw_class = prof["kw_class"]
     kw_def = prof["kw_def"]
