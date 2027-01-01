@@ -1,102 +1,335 @@
 # kirana: language=en
-## kiranalint.rules_correctness — KEP-001 Static Correctness & Safety Rules (`E001..E005`).
+## kiranalint.rules_correctness — KEP-001 Correctness & Safety Rules (`E001`–`E005`).
 
-from kirana.regex import compile, search, find_all
+from diag import count_file_idents, ends_with, extract_idents, indent_len
+from diag import is_ident_char, is_ident_start, make_diag, rule_enabled, starts_with
+from lang import lang_profile, mask_lines, parse_language_header
 
-def _sw(s: str, p: str) -> bool:
-    return s.length() >= p.length() and s[0 : p.length()] == p
+def _is_kirana_stdlib_path(path: str) -> bool:
+    norm = path.replace("\\", "/")
+    return starts_with(norm, "lib/kirana/") or norm.find("/lib/kirana/") >= 0
 
-def _diag(file: str, line: int, col: int, code: str, severity: str, msg: str, hint: str) -> dict:
-    return {"file": file, "line": line, "col": col, "code": code, "severity": severity, "msg": msg, "hint": hint}
+def _find_intrinsics_on_line(mln: str) -> list:
+    out = []
+    if mln.find("__kirana_") < 0:
+        return out
+    cps = []
+    for cp in mln:
+        cps.append(cp)
+    n = cps.length()
+    search_from = 0
+    while search_from < n:
+        rest = mln[search_from : n]
+        rel = rest.find("__kirana_")
+        if rel < 0:
+            break
+        pos = search_from + rel
+        left_ok = pos == 0 or not is_ident_char(cps[pos - 1])
+        end = pos + 9
+        while end < n and is_ident_char(cps[end]):
+            end = end + 1
+        if left_ok and end > pos + 9:
+            k = end
+            while k < n and (cps[k] == 32 or cps[k] == 9):
+                k = k + 1
+            if k < n and cps[k] == 40:
+                out.append({"name": mln[pos : end], "col": pos + 1})
+        search_from = end
+    return out
 
-def _enabled(cfg: dict, code: str) -> bool:
-    dis = cfg["disabledRules"]
-    return not dis.contains(code)
+def _is_except_header(mtrim: str, kw_except: str) -> bool:
+    if mtrim == kw_except + ":":
+        return true
+    return starts_with(mtrim, kw_except + " ") and ends_with(mtrim, ":")
 
-def _indent_len(ln: str) -> int:
+def _find_builtin_shadow(mtrim: str, builtins: dict) -> str:
+    cps = []
+    for cp in mtrim:
+        cps.append(cp)
+    n = cps.length()
+    if n == 0 or not is_ident_start(cps[0]):
+        return ""
+    end = 1
+    while end < n and is_ident_char(cps[end]):
+        end = end + 1
+    ident = mtrim[0 : end]
+    if not builtins.contains(ident):
+        return ""
+    k = end
+    while k < n and (cps[k] == 32 or cps[k] == 9):
+        k = k + 1
+    if k < n and cps[k] == 61:
+        if k + 1 >= n or cps[k + 1] != 61:
+            return ident
+    return ""
+
+def _parse_for_vars(mtrim: str, kw_for: str, kw_in: str) -> list:
+    if not starts_with(mtrim, kw_for + " "):
+        return []
+    rest = mtrim[kw_for.length() : mtrim.length()]
+    toks = extract_idents(rest)
+    vars = []
+    found_in = false
+    for tok in toks:
+        if tok == kw_in:
+            found_in = true
+            break
+        if tok != "_":
+            vars.append(tok)
+    if not found_in:
+        return []
+    return vars
+
+def _parse_lambda_rebounds(param_seg: str) -> dict:
+    rebound = {}
+    depth = 0
+    seg_start = 0
+    idx = 0
+    n = param_seg.length()
+    parts = []
+    for cp in param_seg:
+        if cp == 40 or cp == 91 or cp == 123:
+            depth = depth + 1
+        elif cp == 41 or cp == 93 or cp == 125:
+            if depth > 0:
+                depth = depth - 1
+        elif cp == 44 and depth == 0:
+            parts.append(param_seg[seg_start : idx])
+            seg_start = idx + 1
+        idx = idx + 1
+    if seg_start <= n:
+        parts.append(param_seg[seg_start : n])
+    for raw_p in parts:
+        tok = raw_p.strip()
+        while starts_with(tok, "*"):
+            tok = tok[1 : tok.length()].strip()
+        eq = tok.find("=")
+        if eq >= 0:
+            tok = tok[0 : eq].strip()
+        col = tok.find(":")
+        if col >= 0:
+            tok = tok[0 : col].strip()
+        if tok != "":
+            rebound[tok] = true
+    return rebound
+
+def _scan_lambdas_on_line(mln: str, kw_lambda: str, loop_stack: list) -> list:
+    hits = []
+    if mln.find(kw_lambda) < 0:
+        return hits
+    cps = []
+    for cp in mln:
+        cps.append(cp)
+    n = cps.length()
+    klen = kw_lambda.length()
+    pos = 0
+    while pos < n:
+        rel = mln[pos : n].find(kw_lambda)
+        if rel < 0:
+            break
+        lam_pos = pos + rel
+        left_ok = lam_pos == 0 or not is_ident_char(cps[lam_pos - 1])
+        after = lam_pos + klen
+        right_ok = after >= n or not is_ident_char(cps[after])
+        pos = after
+        if not left_ok or not right_ok:
+            continue
+        depth = 0
+        colon_idx = -1
+        j = after
+        while j < n:
+            c = cps[j]
+            if c == 40 or c == 91 or c == 123:
+                depth = depth + 1
+            elif c == 41 or c == 93 or c == 125:
+                if depth > 0:
+                    depth = depth - 1
+                else:
+                    break
+            elif c == 58 and depth == 0:
+                colon_idx = j
+                break
+            j = j + 1
+        if colon_idx < 0:
+            continue
+        rebound = _parse_lambda_rebounds(mln[after : colon_idx])
+        b_depth = 0
+        b_end = colon_idx + 1
+        while b_end < n:
+            c = cps[b_end]
+            if c == 40 or c == 91 or c == 123:
+                b_depth = b_depth + 1
+            elif c == 41 or c == 93 or c == 125:
+                if b_depth == 0:
+                    break
+                b_depth = b_depth - 1
+            elif c == 44 and b_depth == 0:
+                break
+            b_end = b_end + 1
+        body_set = {}
+        for tok in extract_idents(mln[colon_idx + 1 : b_end]):
+            body_set[tok] = true
+        seen = {}
+        fi = loop_stack.length() - 1
+        while fi >= 0:
+            for lv in loop_stack[fi]["vars"]:
+                if not seen.contains(lv):
+                    seen[lv] = true
+                    if not rebound.contains(lv) and body_set.contains(lv):
+                        hits.append({"var": lv, "col": lam_pos + 1})
+            fi = fi - 1
+    return hits
+
+def _parse_import_chunk(chunk: str, kw_as: str, line_no: int, out_imports: list):
+    cleaned = chunk.replace("(", " ").replace(")", " ")
+    as_sep = " " + kw_as + " "
+    for raw_p in cleaned.split(","):
+        item = raw_p.strip()
+        if item == "" or item == "*":
+            continue
+        as_idx = item.find(as_sep)
+        sym = item[as_idx + as_sep.length() : item.length()].strip() if as_idx >= 0 else item
+        if sym != "" and not starts_with(sym, "_"):
+            out_imports.append({"sym": sym, "line": line_no})
+
+def _paren_delta(text: str) -> int:
+    delta = 0
+    for cp in text:
+        if cp == 40:
+            delta = delta + 1
+        elif cp == 41:
+            delta = delta - 1
+    return delta
+
+def _collect_from_imports(masked: list, profile: dict) -> dict:
+    kw_from = profile["kw_from"]
+    kw_import = profile["kw_import"]
+    kw_as = profile["kw_as"]
+    imp_sep = " " + kw_import + " "
+    imp_sep_p = " " + kw_import + "("
+    import_lines = {}
+    imports = []
     i = 0
-    n = ln.length()
-    while i < n and ln[i : i + 1] == " ":
+    n = masked.length()
+    while i < n:
+        mtrim = masked[i].strip()
+        if starts_with(mtrim, kw_from + " "):
+            idx = mtrim.find(imp_sep)
+            after_pos = -1
+            if idx >= 0:
+                after_pos = idx + imp_sep.length()
+            else:
+                idx2 = mtrim.find(imp_sep_p)
+                if idx2 >= 0:
+                    after_pos = idx2 + kw_import.length() + 1
+            if after_pos >= 0:
+                import_lines[i] = true
+                chunk = mtrim[after_pos : mtrim.length()]
+                _parse_import_chunk(chunk, kw_as, i + 1, imports)
+                depth = _paren_delta(chunk)
+                while depth > 0 and i + 1 < n:
+                    i = i + 1
+                    import_lines[i] = true
+                    nxt = masked[i].strip()
+                    _parse_import_chunk(nxt, kw_as, i + 1, imports)
+                    depth = depth + _paren_delta(nxt)
         i = i + 1
-    return i
+    return {"lines": import_lines, "imports": imports}
 
 ## Runs KEP-001 correctness checks (`E001`–`E005`) against a single Kirana source file.
 ## @param path: Source file path for diagnostic reporting.
 ## @param lines: Pre-split lines of the source file.
 ## @param cfg: Loaded linter configuration dictionary.
+## @param masked: Optional pre-masked lines from `mask_lines(lines)`.
+## @param profile: Optional language profile dictionary from `lang_profile(...)`.
 ## @returns List of diagnostic finding dictionaries.
-def check_correctness(path: str, lines: list, cfg: dict) -> list:
+def check_correctness(path: str, lines: list, cfg: dict, masked = none, profile = none) -> list:
     out = []
-    re_intrinsic = compile(r"\b(__kirana_[a-zA-Z0-9_]+)\s*\(")
-    re_builtin_shadow = compile(r"^\s*(int|str|float|bool|list|dict|set|len|type|range|print|input)\s*=([^=]|$)")
-    re_for_var = compile(r"^(\s*)for\s+([a-zA-Z_]\w*)\s+in\s+")
-    re_from_import = compile(r"^\s*from\s+[a-zA-Z0-9_.]+\s+import\s+(.+)$")
-
-    full_body = "\n".join(lines)
-    active_loop_var = ""
-    active_loop_indent = -1
-
-    i = 0
     n = lines.length()
+    if n == 0:
+        return out
+    mlines = mask_lines(lines) if masked == none else masked
+    prof = lang_profile(parse_language_header(lines)) if profile == none else profile
+
+    kw_for = prof["kw_for"]
+    kw_in = prof["kw_in"]
+    kw_except = prof["kw_except"]
+    kw_pass = prof["kw_pass"]
+    kw_lambda = prof["kw_lambda"]
+    builtins = prof["builtins"]
+    is_stdlib = _is_kirana_stdlib_path(path)
+
+    e001_on = rule_enabled(cfg, "E001") and not is_stdlib
+    e002_on = rule_enabled(cfg, "E002")
+    e003_on = rule_enabled(cfg, "E003")
+    e004_on = rule_enabled(cfg, "E004")
+    e005_on = rule_enabled(cfg, "E005")
+
+    imp_info = _collect_from_imports(mlines, prof)
+    if e005_on and imp_info["imports"].length() > 0:
+        usage = count_file_idents(mlines, imp_info["lines"])
+        for imp in imp_info["imports"]:
+            sym = imp["sym"]
+            if not usage.contains(sym):
+                out.append(make_diag(
+                    path, imp["line"], 1, "E005", "warning",
+                    "Unused import '" + sym + "'",
+                    "Remove unused imports to keep modules fast and clean."
+                ))
+
+    loop_stack = []
+    i = 0
     while i < n:
-        ln = lines[i]
-        lno = i + 1
-        trim = ln.strip()
-        ind = _indent_len(ln)
-
-        if trim != "" and not _sw(trim, "#") and active_loop_indent >= 0 and ind <= active_loop_indent:
-            active_loop_var = ""
-            active_loop_indent = -1
-
-        if trim == "" or _sw(trim, "#"):
+        mln = mlines[i]
+        mtrim = mln.strip()
+        if mtrim == "":
             i = i + 1
             continue
+        lno = i + 1
+        ind = indent_len(mln)
 
-        # E001: Raw internal __kirana_* intrinsic in user code
-        if _enabled(cfg, "E001") and path.find("lib\\kirana") < 0 and path.find("lib/kirana") < 0:
-            m1 = re_intrinsic.search(ln, 0)
-            if m1 != none:
-                out.append(_diag(path, lno, m1.start(1) + 1, "E001", "warning", "Avoid raw internal intrinsic '" + m1.group(1) + "'", "Import the public stdlib wrapper from kirana.path, kirana.files, or kirana.ffi instead."))
+        while loop_stack.length() > 0 and ind <= loop_stack[loop_stack.length() - 1]["indent"]:
+            loop_stack.pop()
 
-        # E002: Silent bare `except: pass`
-        if _enabled(cfg, "E002") and (trim == "except:" or _sw(trim, "except ")) and i + 1 < n:
-            nxt = lines[i + 1].strip()
-            if nxt == "pass":
-                out.append(_diag(path, lno, ind + 1, "E002", "warning", "Silent 'except: pass' hides runtime failures", "Log, report via toast/error handler, or handle the specific error cleanly."))
+        if e001_on:
+            for hit in _find_intrinsics_on_line(mln):
+                out.append(make_diag(
+                    path, lno, hit["col"], "E001", "warning",
+                    "Avoid raw internal intrinsic '" + hit["name"] + "'",
+                    "Import the public stdlib wrapper from kirana.path, kirana.files, or kirana.ffi instead."
+                ))
 
-        # E003: Shadowing built-in names
-        if _enabled(cfg, "E003"):
-            m3 = re_builtin_shadow.match(ln, 0)
-            if m3 != none:
-                out.append(_diag(path, lno, m3.start(1) + 1, "E003", "error", "Variable '" + m3.group(1) + "' shadows a built-in function or type", "Rename the variable to avoid breaking built-in calls in this scope."))
+        if e002_on and _is_except_header(mtrim, kw_except):
+            j = i + 1
+            while j < n and mlines[j].strip() == "":
+                j = j + 1
+            if j < n and mlines[j].strip() == kw_pass and indent_len(mlines[j]) > ind:
+                out.append(make_diag(
+                    path, lno, ind + 1, "E002", "warning",
+                    "Silent '" + kw_except + ": " + kw_pass + "' hides runtime failures",
+                    "Log, report via error handler, or handle the specific exception cleanly."
+                ))
 
-        # E004: Loop-variable lambda capture trap
-        m_for = re_for_var.match(ln, 0)
-        if m_for != none:
-            active_loop_indent = m_for.group(1).length()
-            active_loop_var = m_for.group(2)
-        elif _enabled(cfg, "E004") and active_loop_var != "" and ln.find("lambda") >= 0:
-            lam_pos = ln.find("lambda")
-            lam_body = ln[lam_pos : ln.length()]
-            if search(r"\b" + active_loop_var + r"\b", lam_body) != none:
-                out.append(_diag(path, lno, lam_pos + 1, "E004", "error", "Lambda inside loop captures loop variable '" + active_loop_var + "' by reference", "Extract a factory helper function (e.g. _make_btn(app, " + active_loop_var + ")) to bind by value."))
+        if e003_on:
+            sh = _find_builtin_shadow(mtrim, builtins)
+            if sh != "":
+                out.append(make_diag(
+                    path, lno, ind + 1, "E003", "error",
+                    "Variable '" + sh + "' shadows a built-in function or type",
+                    "Rename the variable to avoid breaking built-in calls in this scope."
+                ))
 
-        # E005: Unused imported symbols
-        if _enabled(cfg, "E005"):
-            m_imp = re_from_import.match(ln, 0)
-            if m_imp != none:
-                raw_names = m_imp.group(1).replace("(", "").replace(")", "")
-                parts = raw_names.split(",")
-                for raw_p in parts:
-                    item = raw_p.strip()
-                    if item == "" or item == "*":
-                        continue
-                    as_idx = item.find(" as ")
-                    sym = item[as_idx + 4 : item.length()].strip() if as_idx >= 0 else item
-                    if sym != "" and not _sw(sym, "_"):
-                        hits = find_all(r"\b" + sym + r"\b", full_body)
-                        if hits.length() <= 1:
-                            out.append(_diag(path, lno, 1, "E005", "warning", "Unused import '" + sym + "'", "Remove unused imports to keep modules fast and clean."))
+        fvars = _parse_for_vars(mtrim, kw_for, kw_in)
+        if fvars.length() > 0:
+            loop_stack.append({"indent": ind, "vars": fvars})
+        elif e004_on and loop_stack.length() > 0:
+            for cap in _scan_lambdas_on_line(mln, kw_lambda, loop_stack):
+                lv = cap["var"]
+                out.append(make_diag(
+                    path, lno, cap["col"], "E004", "error",
+                    "Lambda inside loop captures loop variable '" + lv + "' by reference",
+                    "Extract a factory helper function (e.g. _make_cb(" + lv + ")) to bind by value."
+                ))
 
         i = i + 1
     return out

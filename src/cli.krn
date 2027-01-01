@@ -1,0 +1,91 @@
+# kirana: language=en
+## kiranalint.cli — Command-Line Argument Parser & Usage Text for KiranaLint.
+
+from diag import starts_with
+
+## Returns the formatted CLI usage string.
+## @returns Single-line CLI usage syntax description.
+def usage_text() -> str:
+    return (
+        "Usage: kiranalint [path ...] [--json] [--strict] [--kdoc] "
+        + "[--config <file>] [--max-line-length <N>] [--help]"
+    )
+
+def _parse_positive_int(raw: str) -> int:
+    if raw == "":
+        return -1
+    for cp in raw:
+        if cp < 48 or cp > 57:
+            return -1
+    try:
+        val = int(raw)
+        return val if val > 0 else -1
+    except err:
+        return -1
+
+## Parses raw CLI argument list `args` (starting at index 0) into options.
+## @param args: List of CLI arguments returned by `kirana.sys.argv()`.
+## @returns Options dictionary containing parsed flags, `target`, `targets`, `show_help`, and `error`.
+def parse_cli_args(args: list) -> dict:
+    opts = {
+        "target": ".",
+        "targets": [],
+        "as_json": false,
+        "strict": false,
+        "req_kdoc": false,
+        "cfg_path": "",
+        "max_line_length": -1,
+        "show_help": false,
+        "error": ""
+    }
+    i = 0
+    n = args.length()
+    while i < n:
+        a = args[i]
+        if a == "--json":
+            opts["as_json"] = true
+        elif a == "--strict":
+            opts["strict"] = true
+        elif a == "--kdoc":
+            opts["req_kdoc"] = true
+        elif a == "--help" or a == "-h":
+            opts["show_help"] = true
+        elif a == "--config":
+            if i + 1 >= n:
+                opts["error"] = "Missing file path after '--config'"
+                return opts
+            i = i + 1
+            opts["cfg_path"] = args[i]
+        elif starts_with(a, "--config="):
+            val = a[9 : a.length()]
+            if val == "":
+                opts["error"] = "Missing file path after '--config='"
+                return opts
+            opts["cfg_path"] = val
+        elif a == "--max-line-length":
+            if i + 1 >= n:
+                opts["error"] = "Missing integer after '--max-line-length'"
+                return opts
+            i = i + 1
+            parsed = _parse_positive_int(args[i])
+            if parsed <= 0:
+                opts["error"] = "Invalid positive integer for '--max-line-length': " + args[i]
+                return opts
+            opts["max_line_length"] = parsed
+        elif starts_with(a, "--max-line-length="):
+            raw = a[18 : a.length()]
+            parsed = _parse_positive_int(raw)
+            if parsed <= 0:
+                opts["error"] = "Invalid positive integer for '--max-line-length': " + raw
+                return opts
+            opts["max_line_length"] = parsed
+        elif starts_with(a, "-"):
+            opts["error"] = "Unknown option '" + a + "'"
+            return opts
+        elif a != "":
+            opts["targets"].append(a)
+        i = i + 1
+    if opts["targets"].length() == 0:
+        opts["targets"].append(".")
+    opts["target"] = opts["targets"][0]
+    return opts

@@ -1,37 +1,52 @@
 # kirana: language=en
-## kiranalint.config — Configuration loader for `kiranalint.json`.
+## kiranalint.config — Configuration Loader for `kiranalint.json`.
 
-from kirana.path import exists, path_join, read_text
+from kirana.path import dirname, exists, is_dir, path_join, read_text
 from kirana.json import decode as json_decode
+from diag import strip_bom
 
 ## Returns the default KEP-001 / KEP-002 linter configuration dictionary.
-## @returns Config dictionary with line limits, ignored paths, and disabled rule sets.
+## @returns Config dictionary with line limits, strictness, KDoc toggle, and ignore rules.
 def default_config() -> dict:
     return {
-        "maxLineLength": 140,
+        "maxLineLength": 120,
         "maxFileLines": 450,
         "requireKdoc": false,
+        "strict": false,
         "disabledRules": {},
-        "ignorePaths": [".git", ".kirana", "dist", "zig-out", ".zig-cache", "node_modules"]
+        "ignorePaths": [".git", ".kirana", "dist", "zig-out", ".zig-cache", "node_modules"],
+        "configWarning": ""
     }
 
-## Loads `kiranalint.json` from `config_path` (or project root) merged onto defaults.
+def _resolve_config_path(config_path: str, target_root: str) -> str:
+    if config_path != "":
+        return config_path
+    base_dir = target_root
+    if not is_dir(target_root):
+        base_dir = dirname(target_root)
+    if base_dir != "":
+        cand = path_join(base_dir, "kiranalint.json")
+        if exists(cand):
+            return cand
+    if exists("kiranalint.json"):
+        return "kiranalint.json"
+    return ""
+
+## Loads `kiranalint.json` from `config_path` (or target directory/project root) onto defaults.
 ## @param config_path: Explicit path to a JSON config file, or `""` for auto-discovery.
-## @param target_root: Directory being linted.
-## @returns Effective configuration dictionary.
+## @param target_root: File or directory path being linted.
+## @returns Effective configuration dictionary (any parse warning stored in `configWarning`).
 def load_config(config_path: str, target_root: str) -> dict:
     cfg = default_config()
-    chosen = config_path
+    chosen = _resolve_config_path(config_path, target_root)
     if chosen == "":
-        cand = path_join(target_root, "kiranalint.json")
-        if exists(cand):
-            chosen = cand
-        elif exists("kiranalint.json"):
-            chosen = "kiranalint.json"
-    if chosen == "" or not exists(chosen):
+        return cfg
+    if not exists(chosen):
+        if config_path != "":
+            cfg["configWarning"] = "KiranaLint config warning: file not found: " + config_path
         return cfg
     try:
-        raw = read_text(chosen)
+        raw = strip_bom(read_text(chosen))
         brace = raw.find("{")
         if brace > 0:
             raw = raw[brace : raw.length()]
@@ -41,7 +56,9 @@ def load_config(config_path: str, target_root: str) -> dict:
         if data.contains("maxFileLines"):
             cfg["maxFileLines"] = int(data["maxFileLines"])
         if data.contains("requireKdoc"):
-            cfg["requireKdoc"] = data["requireKdoc"]
+            cfg["requireKdoc"] = bool(data["requireKdoc"])
+        if data.contains("strict"):
+            cfg["strict"] = bool(data["strict"])
         if data.contains("disabledRules"):
             dis = {}
             for r in data["disabledRules"]:
@@ -50,5 +67,5 @@ def load_config(config_path: str, target_root: str) -> dict:
         if data.contains("ignorePaths"):
             cfg["ignorePaths"] = data["ignorePaths"]
     except err:
-        print("KiranaLint config warning: " + str(err))
+        cfg["configWarning"] = "KiranaLint config warning: " + str(err)
     return cfg

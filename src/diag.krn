@@ -1,0 +1,197 @@
+# kirana: language=en
+## kiranalint.diag — Shared Diagnostic, Identifier, and Deterministic Sorting Helpers.
+
+## Checks whether `text` begins with `prefix`.
+## @param text: Input string to test.
+## @param prefix: Expected leading prefix.
+## @returns `true` if `text` starts with `prefix`, otherwise `false`.
+def starts_with(text: str, prefix: str) -> bool:
+    return text.length() >= prefix.length() and text[0 : prefix.length()] == prefix
+
+## Checks whether `text` ends with `suffix`.
+## @param text: Input string to test.
+## @param suffix: Expected trailing suffix.
+## @returns `true` if `text` ends with `suffix`, otherwise `false`.
+def ends_with(text: str, suffix: str) -> bool:
+    return text.length() >= suffix.length() and text[text.length() - suffix.length() : text.length()] == suffix
+
+## Removes a leading UTF-8 BOM (U+FEFF) from `text` if present.
+## @param text: Raw source text or first line.
+## @returns Text without any leading UTF-8 BOM codepoint.
+def strip_bom(text: str) -> str:
+    if text.length() == 0:
+        return text
+    for cp in text:
+        if cp == 65279:
+            return text[1 : text.length()]
+        return text
+    return text
+
+## Constructs a standardized KiranaLint diagnostic dictionary.
+## @param file: Source file path.
+## @param line: 1-based line number.
+## @param col: 1-based column number.
+## @param code: Rule identifier (e.g. `"E003"`, `"W002"`, `"D001"`).
+## @param severity: Diagnostic severity (`"error"`, `"warning"`, or `"info"`).
+## @param msg: Human-readable problem description.
+## @param hint: Actionable remediation suggestion.
+## @returns Diagnostic dictionary ready for terminal or JSON reporting.
+def make_diag(file: str, line: int, col: int, code: str, severity: str, msg: str, hint: str) -> dict:
+    return {
+        "file": file,
+        "line": line,
+        "col": col,
+        "code": code,
+        "severity": severity,
+        "msg": msg,
+        "hint": hint
+    }
+
+## Checks whether a rule `code` is active under `cfg`.
+## @param cfg: Effective linter configuration dictionary.
+## @param code: Rule identifier to check.
+## @returns `true` if the rule is not listed in `cfg["disabledRules"]`.
+def rule_enabled(cfg: dict, code: str) -> bool:
+    dis = cfg["disabledRules"]
+    return not dis.contains(code)
+
+## Counts leading ASCII space characters on `line`.
+## @param line: Source line string.
+## @returns Number of leading space characters.
+def indent_len(line: str) -> int:
+    i = 0
+    n = line.length()
+    while i < n and line[i : i + 1] == " ":
+        i = i + 1
+    return i
+
+## Returns `true` if Unicode codepoint `cp` can start a KiranaLang identifier.
+## @param cp: Unicode scalar value.
+## @returns `true` for ASCII letters, `_`, or non-ASCII Unicode letters (`>= 0x80`).
+def is_ident_start(cp: int) -> bool:
+    return (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122) or cp == 95 or cp >= 128
+
+## Returns `true` if Unicode codepoint `cp` can continue a KiranaLang identifier.
+## @param cp: Unicode scalar value.
+## @returns `true` for identifier start codepoints or ASCII digits `0-9`.
+def is_ident_char(cp: int) -> bool:
+    return is_ident_start(cp) or (cp >= 48 and cp <= 57)
+
+## Checks whether `name` consists solely of ASCII codepoints (`< 128`).
+## @param name: Identifier string to inspect.
+## @returns `true` when `name` is non-empty and purely ASCII.
+def is_latin_ident(name: str) -> bool:
+    if name.length() == 0:
+        return false
+    for cp in name:
+        if cp >= 128:
+            return false
+    return true
+
+## Extracts all identifier tokens from `text` in left-to-right order.
+## @param text: Single source line or expression fragment (typically masked).
+## @returns List of identifier strings supporting ASCII and Unicode scripts.
+def extract_idents(text: str) -> list:
+    out = []
+    start = -1
+    idx = 0
+    for cp in text:
+        if start < 0:
+            if is_ident_start(cp):
+                start = idx
+        else:
+            if not is_ident_char(cp):
+                out.append(text[start : idx])
+                start = -1
+        idx = idx + 1
+    if start >= 0:
+        out.append(text[start : idx])
+    return out
+
+## Counts identifier frequencies across `masked_lines` in a single linear pass.
+## @param masked_lines: String- and comment-masked source lines.
+## @param skip_lines: Dictionary mapping 0-based line indices to `true` to exclude.
+## @returns Dictionary mapping each identifier string to its occurrence count.
+def count_file_idents(masked_lines: list, skip_lines: dict) -> dict:
+    counts = {}
+    i = 0
+    n = masked_lines.length()
+    while i < n:
+        if not skip_lines.contains(i):
+            for tok in extract_idents(masked_lines[i]):
+                if counts.contains(tok):
+                    counts[tok] = counts[tok] + 1
+                else:
+                    counts[tok] = 1
+        i = i + 1
+    return counts
+
+## Compares two strings lexicographically by Unicode codepoint.
+## @param a: First string.
+## @param b: Second string.
+## @returns `-1` if `a < b`, `1` if `a > b`, or `0` if equal.
+def compare_str(a: str, b: str) -> int:
+    ca = []
+    for cp in a:
+        ca.append(cp)
+    cb = []
+    for cp in b:
+        cb.append(cp)
+    na = ca.length()
+    nb = cb.length()
+    lim = na if na < nb else nb
+    i = 0
+    while i < lim:
+        if ca[i] < cb[i]:
+            return -1
+        if ca[i] > cb[i]:
+            return 1
+        i = i + 1
+    if na < nb:
+        return -1
+    if na > nb:
+        return 1
+    return 0
+
+def _merge_sorted(left: list, right: list) -> list:
+    out = []
+    i = 0
+    j = 0
+    nl = left.length()
+    nr = right.length()
+    while i < nl and j < nr:
+        if compare_str(left[i], right[j]) <= 0:
+            out.append(left[i])
+            i = i + 1
+        else:
+            out.append(right[j])
+            j = j + 1
+    while i < nl:
+        out.append(left[i])
+        i = i + 1
+    while j < nr:
+        out.append(right[j])
+        j = j + 1
+    return out
+
+## Returns a deterministically sorted copy of string list `items`.
+## @param items: List of strings to sort.
+## @returns New list ordered lexicographically by Unicode codepoint.
+def sort_strings(items: list) -> list:
+    n = items.length()
+    if n <= 1:
+        copy = []
+        for it in items:
+            copy.append(it)
+        return copy
+    mid = n // 2
+    left = []
+    right = []
+    i = 0
+    while i < mid:
+        left.append(items[i])
+        i = i + 1
+    while i < n:
+        right.append(items[i])
+        i = i + 1
+    return _merge_sorted(sort_strings(left), sort_strings(right))
